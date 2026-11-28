@@ -18,6 +18,7 @@ export default function App() {
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('main');
   const [fichas, setFichas] = useState<FichaTCC[]>([]);
   const [activeFicha, setActiveFicha] = useState<FichaTCC | null>(null);
+  const [pendingCloudWrites, setPendingCloudWrites] = useState<number>(0);
   const [directDownloadParams, setDirectDownloadParams] = useState<{ fichaId: string; token: string } | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -31,6 +32,17 @@ export default function App() {
     }
     return null;
   });
+
+  // Warn before closing/reloading tab if a Firestore write is still being confirmed
+  useEffect(() => {
+    if (pendingCloudWrites <= 0) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [pendingCloudWrites]);
 
   // Initial screen must ALWAYS be the Login Screen (do not auto-login on startup)
   useEffect(() => {
@@ -84,7 +96,8 @@ export default function App() {
       localStorage.removeItem('pm_faatesp_active_ficha');
     } catch {}
     setActiveFicha(null);
-    await loadFichasData(loggedUser);
+    // Always fetch fresh cloud data on login so no stale cache is ever displayed
+    await loadFichasData(loggedUser, true);
     setUser(loggedUser);
     if (loggedUser.role === 'orientador') {
       setActiveScreen('consulta');
@@ -109,7 +122,11 @@ export default function App() {
     setActiveScreen('main');
   };
 
-  const handleSaveFicha = async (updatedFicha: FichaTCC) => {
+  const handleSaveFicha = async (
+    updatedFicha: FichaTCC
+  ): Promise<{ syncedToCloud: boolean; error?: string }> => {
+    const isOrientador = user?.role === 'orientador';
+
     // 1. Immediately update React state synchronously (0 ms)
     setFichas((prevFichas) => {
       const idx = prevFichas.findIndex((f) => f.id === updatedFicha.id);
@@ -122,13 +139,24 @@ export default function App() {
     });
     setActiveFicha(updatedFicha);
     storageService.setActiveFichaId(updatedFicha.id);
-    storageService.saveFicha(updatedFicha);
+    storageService.saveFicha(updatedFicha, { isOrientador });
 
-    // 2. Persist to cloud/backend asynchronously without blocking UI
+    // 2. Persist directly to Firestore and report real confirmation
+    setPendingCloudWrites((c) => c + 1);
     try {
-      await cloudStorageService.saveFicha(updatedFicha);
-    } catch (err) {
+      const result = await cloudStorageService.saveFicha(updatedFicha, { isOrientador });
+      return {
+        syncedToCloud: result.syncedToCloud,
+        error: result.error
+      };
+    } catch (err: any) {
       console.warn('Erro ao salvar no cloudStorage:', err);
+      return {
+        syncedToCloud: false,
+        error: err?.message || 'Erro ao gravar no Firestore'
+      };
+    } finally {
+      setPendingCloudWrites((c) => Math.max(0, c - 1));
     }
   };
 

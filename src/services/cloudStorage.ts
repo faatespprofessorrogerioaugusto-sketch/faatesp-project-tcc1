@@ -114,7 +114,21 @@ export const cloudStorageService = {
 
         // Only collect fichas with actual student content
         if (!isFichaEmpty(ficha)) {
-          firestoreFichas.push(ficha);
+          // If another Firestore document mapped to the same canonical ID, keep the newer / approved one!
+          const existingIdx = firestoreFichas.findIndex((x) => x.id === ficha.id);
+          if (existingIdx >= 0) {
+            const prev = firestoreFichas[existingIdx];
+            const prevTime = new Date(prev.ultimaAtualizacao || 0).getTime();
+            const currTime = new Date(ficha.ultimaAtualizacao || 0).getTime();
+            const currBetter =
+              (ficha.status === 'aprovado' && prev.status !== 'aprovado') ||
+              currTime > prevTime;
+            if (currBetter) {
+              firestoreFichas[existingIdx] = ficha;
+            }
+          } else {
+            firestoreFichas.push(ficha);
+          }
         }
       });
     } catch (err) {
@@ -255,37 +269,49 @@ export const cloudStorageService = {
   },
 
   /**
-   * Save or update ficha in server, Firestore and local
+   * Save or update ficha directly in Firestore FIRST (with retry), plus local & background API sync.
+   * Returns exact cloud sync confirmation so approvals can never fail silently.
    */
-  async saveFicha(ficha: FichaTCC): Promise<void> {
+  async saveFicha(
+    ficha: FichaTCC,
+    options?: { isOrientador?: boolean }
+  ): Promise<{ syncedToCloud: boolean; savedFicha: FichaTCC; error?: string }> {
     // CRITICAL: Block saving 100% empty ghost fichas to Firestore and database
     if (isFichaEmpty(ficha)) {
-      return;
+      return { syncedToCloud: false, savedFicha: ficha, error: 'Ficha vazia ignorada.' };
     }
 
-    // Option 2: Check if this student already has a canonical or existing ficha by student name
+    const isOrientador = Boolean(options?.isOrientador);
     const normSaveName = normalizeStudentName(ficha.nomeAluno);
-    const existingMatch = normSaveName.length > 5
+    const existingMatch = !isOrientador && normSaveName.length > 5
       ? inMemoryFichasCache.find((f) => f.id !== ficha.id && normalizeStudentName(f.nomeAluno) === normSaveName)
       : null;
 
     const targetId = existingMatch ? existingMatch.id : (ficha.id || `ficha-${Date.now()}`);
-    const dataToSave: FichaTCC = {
-      ...(existingMatch || ficha),
-      ...ficha,
-      id: targetId,
-      // Protect orientador's evaluation and archive status:
-      parecerOrientador: existingMatch?.parecerOrientador || ficha.parecerOrientador,
-      nota: existingMatch?.nota || ficha.nota,
-      status: existingMatch?.status && existingMatch.status !== 'rascunho' ? existingMatch.status : ficha.status,
-      orientacoes: existingMatch?.orientacoes?.length ? existingMatch.orientacoes : ficha.orientacoes,
-      arquivada: existingMatch?.arquivada ? true : Boolean(ficha.arquivada),
-      dataArquivamento: existingMatch?.dataArquivamento || ficha.dataArquivamento,
-      loteArquivamento: existingMatch?.loteArquivamento || ficha.loteArquivamento,
-      arquivadaPor: existingMatch?.arquivadaPor || ficha.arquivadaPor,
-      downloadToken: ficha.downloadToken || existingMatch?.downloadToken,
-      ultimaAtualizacao: new Date().toISOString()
-    };
+    const nowIso = new Date().toISOString();
+
+    const dataToSave: FichaTCC = isOrientador
+      ? {
+          ...ficha,
+          id: targetId,
+          ultimaAtualizacao: nowIso
+        }
+      : {
+          ...(existingMatch || ficha),
+          ...ficha,
+          id: targetId,
+          // Protect orientador's evaluation and archive status when a STUDENT saves:
+          parecerOrientador: existingMatch?.parecerOrientador || ficha.parecerOrientador,
+          nota: existingMatch?.nota || ficha.nota,
+          status: existingMatch?.status && existingMatch.status !== 'rascunho' ? existingMatch.status : ficha.status,
+          orientacoes: existingMatch?.orientacoes?.length ? existingMatch.orientacoes : ficha.orientacoes,
+          arquivada: existingMatch?.arquivada ? true : Boolean(ficha.arquivada),
+          dataArquivamento: existingMatch?.dataArquivamento || ficha.dataArquivamento,
+          loteArquivamento: existingMatch?.loteArquivamento || ficha.loteArquivamento,
+          arquivadaPor: existingMatch?.arquivadaPor || ficha.arquivadaPor,
+          downloadToken: ficha.downloadToken || existingMatch?.downloadToken,
+          ultimaAtualizacao: nowIso
+        };
 
     // Update in-memory cache immediately
     const idx = inMemoryFichasCache.findIndex((f) => f.id === targetId);
@@ -295,32 +321,60 @@ export const cloudStorageService = {
       inMemoryFichasCache.unshift(dataToSave);
     }
     inMemoryFichasCache = sortFichasDeterministically(inMemoryFichasCache);
+    lastFetchTimestamp = Date.now();
 
     // 1. Update local storage immediately
-    storageService.saveFicha(dataToSave);
+    storageService.saveFicha(dataToSave, { isOrientador });
 
-    // 2. Save to persistent server API
+    const cleanPayload = cleanForStorage([dataToSave])[0];
+    const sanitized = sanitizeForFirestore(cleanPayload);
+
+    // 2. Sync secondary server API purely in background (NEVER block Firestore write!)
     try {
-      await fetch('/api/fichas', {
+      fetch('/api/fichas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cleanForStorage([dataToSave])[0])
-      });
-    } catch (e) {
-      console.warn('Server save warning:', e);
+        body: JSON.stringify(cleanPayload)
+      }).catch(() => {});
+    } catch {
+      // ignore background API sync error
     }
 
-    // 3. Single Write to Firestore in background (with timeout protection so UI never blocks)
-    try {
+    // 3. CRITICAL: Write DIRECTLY to Firestore FIRST with generous timeout + 1 automatic retry
+    const attemptFirestoreWrite = async (): Promise<void> => {
       const fichaDocRef = doc(db, FICHAS_COLLECTION, targetId);
-      const sanitized = sanitizeForFirestore(cleanForStorage([dataToSave])[0]);
       await Promise.race([
         setDoc(fichaDocRef, sanitized, { merge: true }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore write timeout')), 3500))
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Tempo limite excedido ao gravar no Firestore')), 10000)
+        )
       ]);
-    } catch (e) {
-      console.warn('Firestore write note:', e);
+    };
+
+    let syncedToCloud = false;
+    let lastError: string | undefined;
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await attemptFirestoreWrite();
+        syncedToCloud = true;
+        lastError = undefined;
+        break;
+      } catch (e: any) {
+        const msg = e?.message || 'Erro desconhecido ao gravar no Firestore';
+        lastError = msg;
+        console.warn(`Firestore write attempt ${attempt} failed for ${targetId}:`, e);
+        if (attempt === 1) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
     }
+
+    return {
+      syncedToCloud,
+      savedFicha: dataToSave,
+      error: lastError
+    };
   },
 
   /**

@@ -436,7 +436,7 @@ export const storageService = {
     return found;
   },
 
-  saveFicha(ficha: FichaTCC): void {
+  saveFicha(ficha: FichaTCC, options?: { isOrientador?: boolean }): void {
     // CRITICAL: Block saving 100% empty ghost fichas
     if (isFichaEmpty(ficha)) {
       return;
@@ -445,6 +445,7 @@ export const storageService = {
     try {
       const fichas = this.getFichas();
       const institutionalLogo = this.getInstitutionalLogo();
+      const isOrientador = Boolean(options?.isOrientador);
 
       const updatedFicha: FichaTCC = {
         ...ficha,
@@ -452,48 +453,50 @@ export const storageService = {
         ultimaAtualizacao: new Date().toISOString()
       };
 
-      // Option 2: Name-based deduplication and merge
-      // If saving a ficha whose normalized student name matches an existing ficha with a different ID:
-      const normSaveName = normalizeStudentName(updatedFicha.nomeAluno);
-      const existingMatch = normSaveName.length > 5
-        ? fichas.find((f) => f.id !== updatedFicha.id && normalizeStudentName(f.nomeAluno) === normSaveName)
-        : null;
+      // Option 2: Name-based deduplication and merge — ONLY restrict overrides for students!
+      // When the Professor Orientador saves/approves, the professor's values ALWAYS take 100% authority.
+      if (!isOrientador) {
+        const normSaveName = normalizeStudentName(updatedFicha.nomeAluno);
+        const existingMatch = normSaveName.length > 5
+          ? fichas.find((f) => f.id !== updatedFicha.id && normalizeStudentName(f.nomeAluno) === normSaveName)
+          : null;
 
-      if (existingMatch) {
-        // Merge student's academic content into existing official ficha, preserving professor orientador data strictly!
-        const merged: FichaTCC = {
-          ...existingMatch,
-          tituloTrabalho: updatedFicha.tituloTrabalho || existingMatch.tituloTrabalho,
-          situacaoProblema: updatedFicha.situacaoProblema || existingMatch.situacaoProblema,
-          hipotese: updatedFicha.hipotese || existingMatch.hipotese,
-          bibliografia: updatedFicha.bibliografia || existingMatch.bibliografia,
-          semestre: updatedFicha.semestre || existingMatch.semestre,
-          curso: updatedFicha.curso || existingMatch.curso,
-          usuarioEmail: updatedFicha.usuarioEmail || existingMatch.usuarioEmail,
-          // Professor data strictly protected:
-          parecerOrientador: existingMatch.parecerOrientador || updatedFicha.parecerOrientador,
-          nota: existingMatch.nota || updatedFicha.nota,
-          status: existingMatch.status !== 'rascunho' ? existingMatch.status : updatedFicha.status,
-          orientacoes: existingMatch.orientacoes?.length ? existingMatch.orientacoes : updatedFicha.orientacoes,
-          arquivada: existingMatch.arquivada ?? updatedFicha.arquivada,
-          dataArquivamento: existingMatch.dataArquivamento || updatedFicha.dataArquivamento,
-          loteArquivamento: existingMatch.loteArquivamento || updatedFicha.loteArquivamento,
-          arquivadaPor: existingMatch.arquivadaPor || updatedFicha.arquivadaPor,
-          downloadToken: existingMatch.downloadToken || updatedFicha.downloadToken,
-          ultimaAtualizacao: new Date().toISOString()
-        };
-        const matchIdx = fichas.findIndex((f) => f.id === existingMatch.id);
-        if (matchIdx >= 0) {
-          fichas[matchIdx] = merged;
+        if (existingMatch) {
+          // Merge student's academic content into existing official ficha, preserving professor orientador data strictly!
+          const merged: FichaTCC = {
+            ...existingMatch,
+            tituloTrabalho: updatedFicha.tituloTrabalho || existingMatch.tituloTrabalho,
+            situacaoProblema: updatedFicha.situacaoProblema || existingMatch.situacaoProblema,
+            hipotese: updatedFicha.hipotese || existingMatch.hipotese,
+            bibliografia: updatedFicha.bibliografia || existingMatch.bibliografia,
+            semestre: updatedFicha.semestre || existingMatch.semestre,
+            curso: updatedFicha.curso || existingMatch.curso,
+            usuarioEmail: updatedFicha.usuarioEmail || existingMatch.usuarioEmail,
+            // Professor data strictly protected:
+            parecerOrientador: existingMatch.parecerOrientador || updatedFicha.parecerOrientador,
+            nota: existingMatch.nota || updatedFicha.nota,
+            status: existingMatch.status !== 'rascunho' ? existingMatch.status : updatedFicha.status,
+            orientacoes: existingMatch.orientacoes?.length ? existingMatch.orientacoes : updatedFicha.orientacoes,
+            arquivada: existingMatch.arquivada ?? updatedFicha.arquivada,
+            dataArquivamento: existingMatch.dataArquivamento || updatedFicha.dataArquivamento,
+            loteArquivamento: existingMatch.loteArquivamento || updatedFicha.loteArquivamento,
+            arquivadaPor: existingMatch.arquivadaPor || updatedFicha.arquivadaPor,
+            downloadToken: existingMatch.downloadToken || updatedFicha.downloadToken,
+            ultimaAtualizacao: new Date().toISOString()
+          };
+          const matchIdx = fichas.findIndex((f) => f.id === existingMatch.id);
+          if (matchIdx >= 0) {
+            fichas[matchIdx] = merged;
+          }
+          const filteredFichas = fichas.filter((f) => f.id === existingMatch.id || f.id !== updatedFicha.id);
+          const sortedFichas = sortFichasDeterministically(filteredFichas);
+          localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sortedFichas)));
+          this.setActiveFichaId(existingMatch.id);
+          return;
         }
-        const filteredFichas = fichas.filter((f) => f.id === existingMatch.id || f.id !== updatedFicha.id);
-        const sortedFichas = sortFichasDeterministically(filteredFichas);
-        localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sortedFichas)));
-        this.setActiveFichaId(existingMatch.id);
-        return;
       }
 
-      const index = fichas.findIndex((f) => f.id === ficha.id);
+      const index = fichas.findIndex((f) => f.id === updatedFicha.id);
       if (index >= 0) {
         fichas[index] = updatedFicha;
       } else {
@@ -502,7 +505,7 @@ export const storageService = {
 
       const sortedFichas = sortFichasDeterministically(fichas);
       localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sortedFichas)));
-      this.setActiveFichaId(ficha.id);
+      this.setActiveFichaId(updatedFicha.id);
     } catch (e) {
       console.error('Error saving ficha', e);
     }

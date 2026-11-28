@@ -71,7 +71,7 @@ interface EmailHistoryItem {
 interface ConsultaOrientadorScreenProps {
   currentUser: UserType;
   fichas: FichaTCC[];
-  onSaveFicha: (ficha: FichaTCC) => void;
+  onSaveFicha: (ficha: FichaTCC) => Promise<{ syncedToCloud: boolean; error?: string } | void> | void;
   onDeleteFicha?: (fichaId: string) => void;
   onArchiveFichas?: (ids: string[], loteNome: string) => Promise<void> | void;
   onRestoreFichas?: (ids: string[]) => Promise<void> | void;
@@ -189,6 +189,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     directPdfUrl?: string;
     autoSent?: boolean;
     autoSentMessage?: string;
+    cloudSyncStatus?: 'saving' | 'synced' | 'error';
+    cloudSyncError?: string;
   } | null>(null);
   const [copiedNotification, setCopiedNotification] = useState<boolean>(false);
 
@@ -335,7 +337,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       mailtoUrl,
       directPdfUrl: resolvedDirectPdfUrl || undefined,
       autoSent,
-      autoSentMessage
+      autoSentMessage,
+      cloudSyncStatus: 'saving' as const
     };
   };
 
@@ -354,7 +357,11 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       postSaveNotification.autoSentMessage,
       postSaveNotification.directPdfUrl
     );
-    setPostSaveNotification(updated);
+    setPostSaveNotification({
+      ...updated,
+      cloudSyncStatus: postSaveNotification.cloudSyncStatus,
+      cloudSyncError: postSaveNotification.cloudSyncError
+    });
   };
 
   const handleCopyNotificationText = () => {
@@ -1033,6 +1040,60 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     }
   };
 
+  const persistOrientadorFichaToCloud = async (updatedFicha: FichaTCC) => {
+    try {
+      const res = await onSaveFicha(updatedFicha);
+      if (res && res.syncedToCloud === false) {
+        const errMsg = res.error || 'Não foi possível confirmar a gravação no Firestore.';
+        setPostSaveNotification((prev) =>
+          prev && prev.ficha.id === updatedFicha.id
+            ? { ...prev, cloudSyncStatus: 'error', cloudSyncError: errMsg }
+            : prev
+        );
+        setToastNotification({
+          type: 'error',
+          title: '⚠️ Atenção: Falha ao Gravar na Nuvem',
+          message: `Salvo apenas localmente (${errMsg}). Clique em "Tentar Salvar na Nuvem" antes de sair.`
+        });
+        return false;
+      }
+
+      setPostSaveNotification((prev) =>
+        prev && prev.ficha.id === updatedFicha.id
+          ? { ...prev, cloudSyncStatus: 'synced', cloudSyncError: undefined }
+          : prev
+      );
+      setToastNotification({
+        type: 'success',
+        title: '✓ Confirmado na Nuvem (Firestore)!',
+        message: `Aprovação, nota e parecer de ${updatedFicha.nomeAluno} gravados permanentemente no banco de dados.`
+      });
+      return true;
+    } catch (err: any) {
+      const errMsg = err?.message || 'Erro de conexão com o Firestore.';
+      console.error('Erro ao salvar parecer do orientador na nuvem:', err);
+      setPostSaveNotification((prev) =>
+        prev && prev.ficha.id === updatedFicha.id
+          ? { ...prev, cloudSyncStatus: 'error', cloudSyncError: errMsg }
+          : prev
+      );
+      setToastNotification({
+        type: 'error',
+        title: '⚠️ Erro ao Sincronizar com a Nuvem',
+        message: `${errMsg} Clique em "Tentar Salvar na Nuvem" para garantir a gravação.`
+      });
+      return false;
+    }
+  };
+
+  const handleRetryCloudSync = async () => {
+    if (!postSaveNotification) return;
+    setPostSaveNotification((prev) =>
+      prev ? { ...prev, cloudSyncStatus: 'saving', cloudSyncError: undefined } : prev
+    );
+    await persistOrientadorFichaToCloud(postSaveNotification.ficha);
+  };
+
   const handleSaveReview = async (downloadPdfAfter = false) => {
     if (!selectedFicha) return;
 
@@ -1061,8 +1122,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     // 1. Instantly update local cards list in 0 ms!
     setLocalFichas((prev) => prev.map((f) => (f.id === updatedFicha.id ? updatedFicha : f)));
 
-    // 2. Ensure immediate local storage update
-    storageService.saveFicha(updatedFicha);
+    // 2. Immediate local storage update with Orientador full authority
+    storageService.saveFicha(updatedFicha, { isOrientador: true });
 
     // 3. Close review modal and open post-save notification dialog
     setSelectedFicha(null);
@@ -1086,19 +1147,15 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     );
     setPostSaveNotification(notifData);
 
-    // 4. Show prominent success feedback toast on cards list
+    // 4. Show immediate syncing toast until Firestore confirms
     setToastNotification({
-      type: 'success',
-      title: '✓ Parecer Salvo com Sucesso!',
-      message: `✓ Parecer e nota de ${updatedFicha.nomeAluno} salvos no banco de dados.`
+      type: 'info',
+      title: 'Gravando no Firestore...',
+      message: `Sincronizando parecer e status de ${updatedFicha.nomeAluno} na nuvem...`
     });
 
-    // 5. Background cloud sync
-    try {
-      onSaveFicha(updatedFicha);
-    } catch (err) {
-      console.error('Erro ao salvar parecer do orientador:', err);
-    }
+    // 5. Persist directly to Firestore and update live confirmation badge
+    await persistOrientadorFichaToCloud(updatedFicha);
 
     if (downloadPdfAfter) {
       handleDownloadOfficialPdf(updatedFicha);
@@ -1131,8 +1188,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     // 1. Instantly update cards list in 0 ms!
     setLocalFichas((prev) => prev.map((f) => (f.id === updatedFicha.id ? updatedFicha : f)));
 
-    // 2. Immediate local persistence
-    storageService.saveFicha(updatedFicha);
+    // 2. Immediate local persistence with Orientador full authority
+    storageService.saveFicha(updatedFicha, { isOrientador: true });
 
     // 3. Immediately close review modal and open post-save notification dialog
     setSelectedFicha(null);
@@ -1156,12 +1213,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     );
     setPostSaveNotification(notifData);
 
-    // 4. Background cloud sync
-    try {
-      onSaveFicha(updatedFicha);
-    } catch (err) {
-      console.error('Erro ao sincronizar parecer do orientador:', err);
-    }
+    // 4. Persist directly to Firestore FIRST so the downloadToken & approved status exist before student opens email
+    await persistOrientadorFichaToCloud(updatedFicha);
 
     // 5. Background email dispatch
     if (resolvedStudentEmail && resolvedStudentEmail.includes('@')) {
@@ -2887,15 +2940,39 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
               <div className="flex items-center space-x-3">
-                <div className="p-2.5 bg-emerald-950 border border-emerald-600 rounded-xl text-emerald-400 shrink-0">
-                  <CheckCircle className="w-6 h-6" />
+                <div className={`p-2.5 rounded-xl shrink-0 border ${
+                  postSaveNotification.cloudSyncStatus === 'error'
+                    ? 'bg-rose-950 border-rose-600 text-rose-400'
+                    : postSaveNotification.cloudSyncStatus === 'saving'
+                    ? 'bg-blue-950 border-blue-600 text-blue-400'
+                    : 'bg-emerald-950 border-emerald-600 text-emerald-400'
+                }`}>
+                  {postSaveNotification.cloudSyncStatus === 'saving' ? (
+                    <Loader2 className="w-6 h-6 animate-spin" />
+                  ) : postSaveNotification.cloudSyncStatus === 'error' ? (
+                    <AlertTriangle className="w-6 h-6" />
+                  ) : (
+                    <CheckCircle className="w-6 h-6" />
+                  )}
                 </div>
                 <div>
                   <h3 className="text-base font-black text-white">
-                    Parecer Salvo no Banco de Dados!
+                    {postSaveNotification.cloudSyncStatus === 'saving'
+                      ? 'Salvando na Nuvem (Firestore)...'
+                      : postSaveNotification.cloudSyncStatus === 'error'
+                      ? 'Atenção: Falha ao Gravar na Nuvem'
+                      : 'Confirmado no Banco de Dados!'}
                   </h3>
                   <p className="text-xs text-slate-300">
-                    Agora, notifique o aluno <strong className="text-white">{postSaveNotification.studentName}</strong>:
+                    {postSaveNotification.cloudSyncStatus === 'saving'
+                      ? 'Aguarde 1 segundo pela confirmação da nuvem antes de recarregar a página.'
+                      : postSaveNotification.cloudSyncStatus === 'error'
+                      ? (postSaveNotification.cloudSyncError || 'Sem confirmação do Firestore. Tente novamente abaixo.')
+                      : (
+                        <>
+                          Gravação na nuvem confirmada! Notifique o aluno <strong className="text-white">{postSaveNotification.studentName}</strong>:
+                        </>
+                      )}
                   </p>
                 </div>
               </div>
@@ -2908,6 +2985,22 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {postSaveNotification.cloudSyncStatus === 'error' && (
+              <div className="p-3 bg-rose-950/60 border border-rose-500/70 rounded-xl flex items-center justify-between gap-3">
+                <span className="text-xs text-rose-200 font-semibold">
+                  Esta aprovação ainda não foi confirmada no Firestore. Clique para reenviar agora:
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRetryCloudSync}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg shrink-0 flex items-center space-x-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Tentar Salvar na Nuvem</span>
+                </button>
+              </div>
+            )}
 
             {/* Recipient & Status Overview */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
