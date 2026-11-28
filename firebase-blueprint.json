@@ -23,7 +23,8 @@
         "arquivada": { "type": "boolean" },
         "dataArquivamento": { "type": "string" },
         "loteArquivamento": { "type": "string" },
-        "arquivadaPor": { "type": "string" }
+        "arquivadaPor": { "type": "string" },
+        "downloadToken": { "type": "string" }
       }
     },
     "users": {

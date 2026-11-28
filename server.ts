@@ -243,7 +243,7 @@ async function getMailTransporter(customSmtp?: any) {
 
 // API Endpoint to send email with optional PDF attachment
 app.post('/api/send-email', async (req, res) => {
-  const { to, subject, body, pdfBase64, pdfFilename, studentName, grade, customSmtp } = req.body;
+  const { to, subject, body, directPdfUrl, pdfBase64, pdfFilename, studentName, grade, customSmtp } = req.body;
 
   if (!to) {
     return res.status(400).json({
@@ -255,7 +255,7 @@ app.post('/api/send-email', async (req, res) => {
   const recordId = `email_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const filename = pdfFilename || 'Ficha_Orientacao_Corrigida.pdf';
 
-  let downloadUrl = '';
+  let downloadUrl = directPdfUrl || '';
   let pdfBuffer: Buffer | null = null;
 
   if (pdfBase64) {
@@ -263,8 +263,10 @@ app.post('/api/send-email', async (req, res) => {
       const base64Clean = pdfBase64.replace(/^data:application\/pdf;base64,/, '');
       pdfBuffer = Buffer.from(base64Clean, 'base64');
       pdfStore.set(recordId, { pdfBuffer, filename });
-      const hostUrl = `${req.protocol}://${req.get('host')}`;
-      downloadUrl = `${hostUrl}/api/download-pdf/${recordId}`;
+      if (!downloadUrl) {
+        const hostUrl = `${req.protocol}://${req.get('host')}`;
+        downloadUrl = `${hostUrl}/api/download-pdf/${recordId}`;
+      }
     } catch (bufErr) {
       console.warn('Erro ao processar buffer do PDF:', bufErr);
     }
@@ -387,6 +389,7 @@ app.post('/api/send-status-notification', async (req, res) => {
     nota,
     parecerOrientador,
     appUrl,
+    directPdfUrl,
     pdfBase64,
     pdfFilename,
     customSmtp
@@ -399,20 +402,22 @@ app.post('/api/send-status-notification', async (req, res) => {
     });
   }
 
-  const isAprovado = status === 'aprovado';
+  const isAprovado = status === 'aprovado' || status === 'concluido';
   const targetAppUrl = appUrl || process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
   const recordId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const filename = pdfFilename || 'Ficha_TCC_Oficial.pdf';
 
-  let downloadUrl = '';
+  let downloadUrl = directPdfUrl || '';
   let pdfBuffer: Buffer | null = null;
 
   if (pdfBase64) {
     const base64Clean = pdfBase64.replace(/^data:application\/pdf;base64,/, '');
     pdfBuffer = Buffer.from(base64Clean, 'base64');
     pdfStore.set(recordId, { pdfBuffer, filename });
-    const hostUrl = `${req.protocol}://${req.get('host')}`;
-    downloadUrl = `${hostUrl}/api/download-pdf/${recordId}`;
+    if (!downloadUrl) {
+      const hostUrl = `${req.protocol}://${req.get('host')}`;
+      downloadUrl = `${hostUrl}/api/download-pdf/${recordId}`;
+    }
   }
 
   const subject = isAprovado
@@ -431,14 +436,15 @@ app.post('/api/send-status-notification', async (req, res) => {
   const badgeBorder = isAprovado ? '#10b981' : '#f59e0b';
   const badgeColor = isAprovado ? '#065f46' : '#92400e';
 
+  const primaryActionUrl = isAprovado && downloadUrl ? downloadUrl : targetAppUrl;
   const actionButtonText = isAprovado
-    ? '📄 ACESSAR PLATAFORMA PARA EXPORTAR PDF OFICIAL'
+    ? '📄 BAIXAR FICHA APROVADA EM PDF'
     : '✏️ ACESSAR PLATAFORMA PARA EDITAR SUA FICHA';
 
   const actionButtonBg = isAprovado ? '#059669' : '#d97706';
 
   const mainInstruction = isAprovado
-    ? `Excelente notícia! A sua Ficha de Orientação de TCC foi revisada e <strong>APROVADA OFICIALMENTE</strong> pelo seu orientador. O documento já está apto para exportação em PDF com todas as assinaturas e notas homologadas.`
+    ? `Excelente notícia! A sua Ficha de Orientação de TCC foi revisada e <strong>APROVADA OFICIALMENTE</strong> pelo seu orientador. Clique no botão abaixo para baixar sua ficha aprovada diretamente em PDF com todas as assinaturas e notas homologadas.`
     : `O seu Professor Orientador avaliou a sua Ficha de Orientação de TCC e apontou <strong>itens que necessitam de ajustes ou complementação</strong> antes da aprovação final. Por favor, acesse o sistema para revisar os pontos indicados e reenviar a ficha corrigida.`;
 
   const htmlBody = `
@@ -486,31 +492,29 @@ app.post('/api/send-status-notification', async (req, res) => {
           ` : ''}
         </div>
 
-        <!-- Main Action CTA Button with App URL -->
+        <!-- Main Action CTA Button -->
         <div style="margin: 32px 0; text-align: center;">
-          <a href="${targetAppUrl}" target="_blank" style="background-color: ${actionButtonBg}; color: #ffffff; padding: 16px 30px; font-size: 14px; font-weight: 800; text-decoration: none; border-radius: 10px; display: inline-block; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
+          <a href="${primaryActionUrl}" target="_blank" style="background-color: ${actionButtonBg}; color: #ffffff; padding: 16px 30px; font-size: 14px; font-weight: 800; text-decoration: none; border-radius: 10px; display: inline-block; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
             ${actionButtonText}
           </a>
         </div>
 
+        ${isAprovado && downloadUrl ? `
+        <div style="padding: 12px; background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; font-size: 12px; color: #065f46; text-align: center; margin-top: 10px;">
+          Link direto para baixar sua Ficha Aprovada em PDF:<br/>
+          <a href="${downloadUrl}" target="_blank" style="color: #047857; font-weight: 700; word-break: break-all;">
+            ${downloadUrl}
+          </a>
+        </div>
+        ` : ''}
+
         <!-- Direct App Link Fallback -->
         <div style="padding: 12px; background-color: #f1f5f9; border-radius: 8px; font-size: 12px; color: #475569; text-align: center; margin-top: 10px;">
-          Link direto para retornar ao aplicativo:<br/>
+          Link direto para acessar a plataforma FAATESP:<br/>
           <a href="${targetAppUrl}" target="_blank" style="color: #2563eb; font-weight: 600; word-break: break-all;">
             ${targetAppUrl}
           </a>
         </div>
-
-        ${downloadUrl ? `
-        <div style="margin-top: 20px; padding: 14px; background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; text-align: center;">
-          <p style="margin: 0 0 8px 0; font-size: 13px; font-weight: 700; color: #065f46;">
-            📄 Cópia do PDF já gerada pelo orientador:
-          </p>
-          <a href="${downloadUrl}" target="_blank" style="display: inline-block; background-color: #047857; color: #ffffff; padding: 8px 18px; font-size: 12px; font-weight: 700; text-decoration: none; border-radius: 6px;">
-            Baixar PDF Gerado
-          </a>
-        </div>
-        ` : ''}
 
         ${pdfBuffer ? `
         <p style="font-size: 11px; color: #64748b; text-align: center; margin-top: 14px;">

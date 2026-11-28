@@ -47,6 +47,7 @@ export interface FichaTCC {
   dataArquivamento?: string;
   loteArquivamento?: string;
   arquivadaPor?: string;
+  downloadToken?: string;
 }
 
 export type ActiveScreen = 'main' | 'editar' | 'preview' | 'historico' | 'consulta' | 'manual';

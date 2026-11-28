@@ -11,6 +11,7 @@ export default async function handler(req: any, res: any) {
     to,
     subject,
     body,
+    directPdfUrl,
     pdfBase64,
     pdfFilename,
     studentName,
@@ -29,6 +30,35 @@ export default async function handler(req: any, res: any) {
 
   const resendApiKey = customSmtp?.resendApiKey || process.env.RESEND_API_KEY;
   const smtpFrom = customSmtp?.from || process.env.SMTP_FROM || 'FAATESP TCC <orientacao@faatesp.edu.br>';
+
+  const escapedBody = (body || `Olá ${studentName || 'Aluno'}, sua ficha de TCC corrigida foi anexada.`)
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; color: #1e293b; background-color: #ffffff;">
+      <div style="background: linear-gradient(135deg, #064e3b 0%, #059669 100%); color: white; padding: 22px; text-align: center;">
+        <h2 style="margin: 0; font-size: 19px;">Faculdade de Tecnologia FAATESP</h2>
+        <p style="margin: 4px 0 0 0; font-size: 13px; opacity: 0.92;">Ficha de Orientação e Parecer de TCC</p>
+      </div>
+      <div style="padding: 24px;">
+        <p style="font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #334155;">${escapedBody}</p>
+        ${directPdfUrl ? `
+          <div style="margin: 26px 0; text-align: center;">
+            <a href="${directPdfUrl}" target="_blank" style="background-color: #059669; color: #ffffff; padding: 14px 28px; font-size: 14px; font-weight: bold; text-decoration: none; border-radius: 10px; display: inline-block; box-shadow: 0 4px 12px rgba(5,150,105,0.28);">
+              📄 Baixar Ficha em PDF
+            </a>
+          </div>
+          <p style="font-size: 11px; color: #64748b; text-align: center;">
+            Link direto: <a href="${directPdfUrl}" target="_blank" style="color: #059669; word-break: break-all;">${directPdfUrl}</a>
+          </p>
+        ` : ''}
+      </div>
+      <div style="background-color: #f1f5f9; padding: 12px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
+        FAATESP • Faculdade Álvares de Azevedo — Sistema Integrado de TCC
+      </div>
+    </div>
+  `;
 
   // 1. Try Resend REST API (ideal for Vercel Serverless, port 443 HTTPS)
   if (resendApiKey) {
@@ -52,6 +82,7 @@ export default async function handler(req: any, res: any) {
           to: [targetEmail],
           subject: subject || 'FICHA DE ORIENTAÇÃO - FAATESP',
           text: body || `Olá ${studentName || 'Aluno'}, sua ficha de TCC corrigida foi anexada.`,
+          html: htmlBody,
           attachments
         })
       });
@@ -113,6 +144,7 @@ export default async function handler(req: any, res: any) {
         to: targetEmail,
         subject: subject || 'FICHA DE ORIENTAÇÃO - FAATESP',
         text: body || `Olá ${studentName || 'Aluno'}, sua ficha de TCC corrigida foi anexada.`,
+        html: htmlBody,
         attachments
       });
 

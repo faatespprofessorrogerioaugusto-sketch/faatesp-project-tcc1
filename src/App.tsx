@@ -11,12 +11,26 @@ import { PreviewWithExport } from './components/PreviewWithExport';
 import { HistoricoScreen } from './components/HistoricoScreen';
 import { ConsultaOrientadorScreen } from './components/ConsultaOrientadorScreen';
 import { ManualScreen } from './components/ManualScreen';
+import { DirectPdfDownloadScreen } from './components/DirectPdfDownloadScreen';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('main');
   const [fichas, setFichas] = useState<FichaTCC[]>([]);
   const [activeFicha, setActiveFicha] = useState<FichaTCC | null>(null);
+  const [directDownloadParams, setDirectDownloadParams] = useState<{ fichaId: string; token: string } | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fichaId = params.get('baixarPdf')?.trim();
+      const token = params.get('token')?.trim();
+      if (fichaId && token) {
+        return { fichaId, token };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
 
   // Initial screen must ALWAYS be the Login Screen (do not auto-login on startup)
   useEffect(() => {
@@ -226,6 +240,24 @@ export default function App() {
       console.warn('Erro ao restaurar fichas no cloudStorage:', err);
     }
   };
+
+  // 0. Direct Approved PDF Download Gate (from approval email button/link)
+  if (directDownloadParams) {
+    return (
+      <DirectPdfDownloadScreen
+        fichaId={directDownloadParams.fichaId}
+        token={directDownloadParams.token}
+        onGoToLogin={() => {
+          try {
+            window.history.replaceState({}, '', window.location.pathname || '/');
+          } catch {
+            // ignore
+          }
+          setDirectDownloadParams(null);
+        }}
+      />
+    );
+  }
 
   // 1. Separate Login Screen Gate
   if (!user) {

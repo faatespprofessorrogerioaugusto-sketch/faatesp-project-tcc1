@@ -98,6 +98,7 @@ export const cloudStorageService = {
           dataArquivamento: raw.dataArquivamento || undefined,
           loteArquivamento: raw.loteArquivamento || undefined,
           arquivadaPor: raw.arquivadaPor || undefined,
+          downloadToken: raw.downloadToken || undefined,
           assinaturaUrl: (raw.assinaturaUrl && raw.assinaturaUrl.length < 500) ? raw.assinaturaUrl : '',
           logoUrl: (raw.logoUrl && raw.logoUrl.length < 500) ? raw.logoUrl : ''
         };
@@ -175,6 +176,85 @@ export const cloudStorageService = {
   },
 
   /**
+   * Fetch a single ficha directly by ID and validate its unique downloadToken
+   * Used exclusively for the direct PDF download link sent in approval emails.
+   */
+  async getFichaByIdAndToken(fichaId: string, token: string): Promise<FichaTCC | null> {
+    if (!fichaId || !token) return null;
+
+    let candidate: FichaTCC | null = null;
+
+    // 1. Direct single-doc Firestore lookup (1 read only, freshest cloud data)
+    try {
+      const ref = doc(db, FICHAS_COLLECTION, fichaId);
+      const snap = await Promise.race([
+        getDoc(ref),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('Firestore getDoc timeout')), 6000))
+      ]);
+      if (snap && snap.exists()) {
+        const raw = snap.data() as Partial<FichaTCC>;
+        candidate = {
+          id: snap.id,
+          tituloTrabalho: raw.tituloTrabalho || '',
+          nomeAluno: raw.nomeAluno || '',
+          curso: raw.curso || 'Licenciatura em Pedagogia',
+          semestre: raw.semestre || '7º Semestre 2026/2',
+          professorOrientador: raw.professorOrientador || 'Prof. Rogério Augusto',
+          situacaoProblema: raw.situacaoProblema || '',
+          hipotese: raw.hipotese || '',
+          bibliografia: raw.bibliografia || '',
+          orientacoes: Array.isArray(raw.orientacoes) ? raw.orientacoes : [],
+          nota: raw.nota !== undefined && raw.nota !== null ? String(raw.nota) : '',
+          status: raw.status || 'em_andamento',
+          dataCriacao: raw.dataCriacao || new Date().toISOString(),
+          ultimaAtualizacao: raw.ultimaAtualizacao || new Date().toISOString(),
+          usuarioId: raw.usuarioId || '',
+          usuarioEmail: raw.usuarioEmail || '',
+          parecerOrientador: raw.parecerOrientador || '',
+          parecerAtendido: raw.parecerAtendido || false,
+          dataParecer: raw.dataParecer || undefined,
+          dataAtendimentoParecer: raw.dataAtendimentoParecer || undefined,
+          arquivada: Boolean(raw.arquivada),
+          dataArquivamento: raw.dataArquivamento || undefined,
+          loteArquivamento: raw.loteArquivamento || undefined,
+          arquivadaPor: raw.arquivadaPor || undefined,
+          downloadToken: raw.downloadToken || undefined,
+          assinaturaUrl: (raw.assinaturaUrl && raw.assinaturaUrl.length < 500) ? raw.assinaturaUrl : '',
+          logoUrl: (raw.logoUrl && raw.logoUrl.length < 500) ? raw.logoUrl : ''
+        };
+      }
+    } catch (err) {
+      console.warn('Firestore direct lookup fallback:', err);
+    }
+
+    // 2. Fallback to backend API
+    if (!candidate) {
+      try {
+        const res = await fetch('/api/fichas');
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.fichas)) {
+            candidate = data.fichas.find((f: FichaTCC) => f.id === fichaId) || null;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // 3. Fallback to local storage (same device)
+    if (!candidate) {
+      candidate = storageService.getFichaById(fichaId) || null;
+    }
+
+    if (!candidate || !candidate.downloadToken || candidate.downloadToken !== token) {
+      return null;
+    }
+
+    return candidate;
+  },
+
+  /**
    * Save or update ficha in server, Firestore and local
    */
   async saveFicha(ficha: FichaTCC): Promise<void> {
@@ -203,6 +283,7 @@ export const cloudStorageService = {
       dataArquivamento: existingMatch?.dataArquivamento || ficha.dataArquivamento,
       loteArquivamento: existingMatch?.loteArquivamento || ficha.loteArquivamento,
       arquivadaPor: existingMatch?.arquivadaPor || ficha.arquivadaPor,
+      downloadToken: ficha.downloadToken || existingMatch?.downloadToken,
       ultimaAtualizacao: new Date().toISOString()
     };
 

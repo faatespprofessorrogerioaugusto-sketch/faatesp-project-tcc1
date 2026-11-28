@@ -479,6 +479,7 @@ export const storageService = {
           dataArquivamento: existingMatch.dataArquivamento || updatedFicha.dataArquivamento,
           loteArquivamento: existingMatch.loteArquivamento || updatedFicha.loteArquivamento,
           arquivadaPor: existingMatch.arquivadaPor || updatedFicha.arquivadaPor,
+          downloadToken: existingMatch.downloadToken || updatedFicha.downloadToken,
           ultimaAtualizacao: new Date().toISOString()
         };
         const matchIdx = fichas.findIndex((f) => f.id === existingMatch.id);
@@ -594,3 +595,26 @@ export const storageService = {
     return newFicha;
   }
 };
+
+export function generateDownloadToken(): string {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return `ft_${hex}`;
+    }
+  } catch {
+    // fallback below
+  }
+  return `ft_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 12)}`;
+}
+
+export function buildDirectPdfDownloadUrl(fichaId: string, token: string, baseOrigin?: string): string {
+  const origin = baseOrigin || (typeof window !== 'undefined' ? window.location.origin : '');
+  if (!origin || !fichaId || !token) return '';
+  return `${origin}/?baixarPdf=${encodeURIComponent(fichaId)}&token=${encodeURIComponent(token)}`;
+}
+

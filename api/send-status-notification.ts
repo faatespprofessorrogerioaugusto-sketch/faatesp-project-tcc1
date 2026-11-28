@@ -16,6 +16,7 @@ export default async function handler(req: any, res: any) {
     nota,
     parecerOrientador,
     appUrl,
+    directPdfUrl,
     pdfBase64,
     pdfFilename,
     customSmtp
@@ -48,7 +49,7 @@ export default async function handler(req: any, res: any) {
         <p style="font-size: 15px; margin-top: 0;">Olá, <strong>${studentName || 'Aluno(a)'}</strong>,</p>
         <p style="font-size: 13px; line-height: 1.6;">
           ${isAprovado 
-            ? 'Sua Ficha de Orientação de TCC foi revisada e <strong>APROVADA OFICIALMENTE</strong> pelo seu orientador.'
+            ? 'Sua Ficha de Orientação de TCC foi revisada e <strong>APROVADA OFICIALMENTE</strong> pelo seu orientador. Clique no botão abaixo para baixar sua ficha aprovada diretamente em PDF.'
             : 'O seu orientador revisou sua Ficha de Orientação de TCC e apontou <strong>itens que necessitam de correções ou ajustes</strong> antes da aprovação final.'}
         </p>
 
@@ -66,16 +67,28 @@ export default async function handler(req: any, res: any) {
           </div>
         </div>
 
+        ${isAprovado && directPdfUrl ? `
+          <div style="text-align: center; margin: 26px 0 14px 0;">
+            <a href="${directPdfUrl}" target="_blank" style="background-color: #059669; color: #ffffff; padding: 14px 28px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: bold; display: inline-block; box-shadow: 0 4px 12px rgba(5,150,105,0.3);">
+              📄 Baixar Ficha Aprovada em PDF
+            </a>
+          </div>
+          <p style="font-size: 11px; color: #475569; text-align: center; margin: 6px 0 18px 0;">
+            Ou copie e abra o link direto:<br/>
+            <a href="${directPdfUrl}" target="_blank" style="color: #059669; word-break: break-all;">${directPdfUrl}</a>
+          </p>
+        ` : ''}
+
         ${appUrl ? `
-          <div style="text-align: center; margin: 26px 0 16px 0;">
-            <a href="${appUrl}" style="background-color: ${bannerColor}; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: bold; display: inline-block;">
-              Acessar Ficha no Sistema FAATESP
+          <div style="text-align: center; margin: ${isAprovado && directPdfUrl ? '10px 0 16px 0' : '26px 0 16px 0'};">
+            <a href="${appUrl}" target="_blank" style="background-color: ${isAprovado && directPdfUrl ? '#1e293b' : bannerColor}; color: #ffffff; padding: ${isAprovado && directPdfUrl ? '10px 20px' : '12px 24px'}; border-radius: 8px; text-decoration: none; font-size: ${isAprovado && directPdfUrl ? '12px' : '13px'}; font-weight: bold; display: inline-block;">
+              ${isAprovado ? 'Acessar Plataforma FAATESP' : '✏️ Acessar Ficha para Ajustes'}
             </a>
           </div>
         ` : ''}
 
         <p style="font-size: 11px; color: #64748b; margin-top: 20px;">
-          * Se o arquivo PDF oficial da Ficha foi anexado a esta mensagem, você pode baixá-lo diretamente pelo seu cliente de e-mail.
+          * Se o arquivo PDF oficial da Ficha foi anexado a esta mensagem, você também pode baixá-lo diretamente pelo seu cliente de e-mail.
         </p>
       </div>
       <div style="background-color: #f1f5f9; padding: 12px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
@@ -84,7 +97,7 @@ export default async function handler(req: any, res: any) {
     </div>
   `;
 
-  const plainText = `FAATESP - Sistema de TCC\n\nOlá ${studentName || 'Aluno'},\n\nSua Ficha de Orientação de TCC foi atualizada pelo professor orientador:\n\nSituação: ${statusBadge}\nNota: ${nota || 'Pendente'}\nTítulo: ${workTitle || ''}\nOrientador: ${professorOrientador || ''}\n\nParecer:\n"${parecerOrientador || ''}"\n\nAcesse a plataforma: ${appUrl || ''}`;
+  const plainText = `FAATESP - Sistema de TCC\n\nOlá ${studentName || 'Aluno'},\n\nSua Ficha de Orientação de TCC foi atualizada pelo professor orientador:\n\nSituação: ${statusBadge}\nNota: ${nota || 'Pendente'}\nTítulo: ${workTitle || ''}\nOrientador: ${professorOrientador || ''}\n\nParecer:\n"${parecerOrientador || ''}"${isAprovado && directPdfUrl ? `\n\n📄 BAIXAR FICHA APROVADA EM PDF (LINK DIRETO):\n${directPdfUrl}` : ''}\n\nAcesse a plataforma: ${appUrl || ''}`;
 
   const resendApiKey = customSmtp?.resendApiKey || process.env.RESEND_API_KEY;
   const smtpFrom = customSmtp?.from || process.env.SMTP_FROM || 'FAATESP TCC <orientacao@faatesp.edu.br>';

@@ -43,7 +43,14 @@ import { generateDocx } from '../utils/exportDocx';
 import { FichaPreview } from './FichaPreview';
 import { getSignatureForProfessor } from '../utils/signatures';
 import { getFichaExportFilename } from '../utils/filenameHelper';
-import { storageService, isMarineuza, isFichaEmpty, isFichaSubmetivel } from '../services/storage';
+import {
+  storageService,
+  isMarineuza,
+  isFichaEmpty,
+  isFichaSubmetivel,
+  generateDownloadToken,
+  buildDirectPdfDownloadUrl
+} from '../services/storage';
 
 interface EmailHistoryItem {
   id: string;
@@ -179,6 +186,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     gmailComposeUrl: string;
     outlookComposeUrl: string;
     mailtoUrl: string;
+    directPdfUrl?: string;
     autoSent?: boolean;
     autoSentMessage?: string;
   } | null>(null);
@@ -273,12 +281,24 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     profName: string,
     workTitle: string,
     autoSent?: boolean,
-    autoSentMessage?: string
+    autoSentMessage?: string,
+    directPdfUrl?: string
   ) => {
     const cleanStudentEmail = (studentEmail || '').trim();
+    const resolvedDirectPdfUrl =
+      directPdfUrl ||
+      (isApproved && ficha.id && ficha.downloadToken
+        ? buildDirectPdfDownloadUrl(ficha.id, ficha.downloadToken)
+        : '');
+
     const subject = isApproved
       ? `[FAATESP TCC] 🎉 Parabéns! Sua Ficha de TCC foi APROVADA - Nota: ${nota || '10'}`
       : `[FAATESP TCC] ⚠️ Parecer do Orientador: Ajustes Necessários no TCC`;
+
+    const pdfDownloadSection =
+      isApproved && resolvedDirectPdfUrl
+        ? `📄 BAIXAR SUA FICHA APROVADA DIRETAMENTE EM PDF:\nClique no link abaixo para iniciar o download automático da sua ficha oficial com nota, parecer e assinatura:\n${resolvedDirectPdfUrl}\n\n`
+        : '';
 
     const body =
       `Olá ${studentName || 'Aluno(a)'},\n\n` +
@@ -291,6 +311,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       `--------------------------------------------------\n\n` +
       `PARECER DO PROFESSOR ORIENTADOR:\n` +
       `"${parecer || 'Parecer de acompanhamento registrado no sistema FAATESP.'}"\n\n` +
+      pdfDownloadSection +
       `Acesse a plataforma da FAATESP para visualizar sua ficha atualizada e dar prosseguimento ao seu trabalho.\n\n` +
       `Atenciosamente,\n` +
       `${profName || 'Prof. Orientador'}\n` +
@@ -312,6 +333,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       gmailComposeUrl,
       outlookComposeUrl,
       mailtoUrl,
+      directPdfUrl: resolvedDirectPdfUrl || undefined,
       autoSent,
       autoSentMessage
     };
@@ -329,19 +351,24 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       currentUser.name || postSaveNotification.ficha.professorOrientador || 'Prof. Orientador',
       postSaveNotification.ficha.tituloTrabalho || 'TCC',
       postSaveNotification.autoSent,
-      postSaveNotification.autoSentMessage
+      postSaveNotification.autoSentMessage,
+      postSaveNotification.directPdfUrl
     );
     setPostSaveNotification(updated);
   };
 
   const handleCopyNotificationText = () => {
     if (!postSaveNotification) return;
+    const pdfLine =
+      postSaveNotification.isApproved && postSaveNotification.directPdfUrl
+        ? `\n\n📄 *Baixar Ficha Aprovada em PDF:*\n${postSaveNotification.directPdfUrl}`
+        : '';
     const textToCopy = `*FAATESP - NOTIFICAÇÃO DE ORIENTAÇÃO DE TCC*\n\n` +
       `*Aluno(a):* ${postSaveNotification.studentName}\n` +
       `*Situação:* ${postSaveNotification.isApproved ? 'APROVADO' : 'NECESSITA AJUSTES'}\n` +
       `*Nota Atribuída:* ${postSaveNotification.nota || 'Pendente'}\n` +
       `*Orientador:* ${currentUser.name || 'Prof. Orientador'}\n\n` +
-      `*PARECER DO ORIENTADOR:*\n"${postSaveNotification.parecerText}"\n\n` +
+      `*PARECER DO ORIENTADOR:*\n"${postSaveNotification.parecerText}"${pdfLine}\n\n` +
       `Faculdade Álvares de Azevedo - FAATESP`;
 
     navigator.clipboard.writeText(textToCopy);
@@ -632,32 +659,49 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
   };
 
   const handleOpenEmailModal = (ficha: FichaTCC) => {
+    // Ensure ficha has a secure downloadToken so direct PDF download button works immediately
+    let fichaWithToken = ficha;
+    if (!ficha.downloadToken) {
+      fichaWithToken = {
+        ...ficha,
+        downloadToken: generateDownloadToken()
+      };
+      setLocalFichas((prev) => prev.map((f) => (f.id === fichaWithToken.id ? fichaWithToken : f)));
+      try {
+        onSaveFicha(fichaWithToken);
+      } catch {
+        // ignore background sync error
+      }
+    }
+
+    const directPdfUrl = buildDirectPdfDownloadUrl(fichaWithToken.id, fichaWithToken.downloadToken || '');
+
     // Close review modal so dark backdrops do not stack on top of each other!
     setSelectedFicha(null);
-    setEmailModalFicha(ficha);
+    setEmailModalFicha(fichaWithToken);
     setEmailModalTab('composer');
     setLastSendResult(null);
     setEmailSentSuccess(false);
 
     // Default recipient to student's email (or orientador if empty)
-    const targetStudentEmail = ficha.usuarioEmail || currentUser.email || 'faatesp.professor.rogerioaugusto@gmail.com';
+    const targetStudentEmail = fichaWithToken.usuarioEmail || currentUser.email || 'faatesp.professor.rogerioaugusto@gmail.com';
     setDestinatarioEmail(targetStudentEmail);
     setEmailSubject('FICHA DE ORIENTAÇÃO - FAATESP');
-    const studentName = ficha.nomeAluno || 'Aluno';
-    const profName = ficha.professorOrientador || currentUser.name || 'Prof. Orientador';
+    const studentName = fichaWithToken.nomeAluno || 'Aluno';
+    const profName = fichaWithToken.professorOrientador || currentUser.name || 'Prof. Orientador';
 
     setEmailBody(
       `Prezado(a): ${studentName},\n\n` +
-      `Sua Ficha de Orientação do TCC intitulado "${ficha.tituloTrabalho || 'Trabalho de Conclusão de Curso'}" foi analisada e atualizada pelo seu orientador.\n\n` +
+      `Sua Ficha de Orientação do TCC intitulado "${fichaWithToken.tituloTrabalho || 'Trabalho de Conclusão de Curso'}" foi analisada e atualizada pelo seu orientador.\n\n` +
       `--------------------------------------------------\n` +
-      `NOTA ATRIBUÍDA AO TCC: ${ficha.nota || 'Pendente / Em Avaliação'}\n` +
-      `SITUAÇÃO ATUAL: ${ficha.status?.toUpperCase() || 'EM ANDAMENTO'}\n` +
+      `NOTA ATRIBUÍDA AO TCC: ${fichaWithToken.nota || 'Pendente / Em Avaliação'}\n` +
+      `SITUAÇÃO ATUAL: ${fichaWithToken.status?.toUpperCase() || 'EM ANDAMENTO'}\n` +
       `--------------------------------------------------\n\n` +
       `PARECER DO PROFESSOR ORIENTADOR:\n` +
-      `"${ficha.parecerOrientador || 'Parecer de acompanhamento registrado na plataforma FAATESP.'}"\n\n` +
-      `📄 INSTRUÇÕES PARA VISUALIZAR E BAIXAR A SUA FICHA EM PDF:\n` +
-      `1. O arquivo oficial em formato PDF com nota, parecer e assinaturas digitais está anexado a esta mensagem.\n` +
-      `2. Você também pode visualizar ou baixar a Ficha Oficial clicando no botão ou link direto disponível no final desta mensagem.\n\n` +
+      `"${fichaWithToken.parecerOrientador || 'Parecer de acompanhamento registrado na plataforma FAATESP.'}"\n\n` +
+      (directPdfUrl
+        ? `📄 BAIXAR SUA FICHA OFICIAL EM PDF (LINK DIRETO):\n${directPdfUrl}\n\n`
+        : '') +
       `Atenciosamente,\n` +
       `${profName}\n` +
       `Faculdade Álvares de Azevedo - FAATESP`
@@ -672,15 +716,28 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     const fixedSubject = emailSubject || 'FICHA DE ORIENTAÇÃO - FAATESP';
 
     // Get latest active ficha from state
-    const currentFicha = fichas.find(f => f.id === emailModalFicha.id) || emailModalFicha;
+    const baseFicha = localFichas.find(f => f.id === emailModalFicha.id) || fichas.find(f => f.id === emailModalFicha.id) || emailModalFicha;
+    const token = baseFicha.downloadToken || generateDownloadToken();
+    const currentFicha: FichaTCC = baseFicha.downloadToken ? baseFicha : { ...baseFicha, downloadToken: token };
+    if (!baseFicha.downloadToken) {
+      setLocalFichas((prev) => prev.map((f) => (f.id === currentFicha.id ? currentFicha : f)));
+      try {
+        onSaveFicha(currentFicha);
+      } catch {}
+    }
+
+    const directPdfUrl = buildDirectPdfDownloadUrl(currentFicha.id, token);
     const studentName = currentFicha.nomeAluno || 'Aluno';
     const bodyToSend = emailBody;
-    const customSmtpPayload = useCustomSmtp && smtpHost && smtpUser && smtpPass ? {
-      host: smtpHost,
-      port: Number(smtpPort) || 587,
-      user: smtpUser,
-      pass: smtpPass,
-      from: smtpFrom
+    const savedSmtp = storageService.getSmtpConfig();
+    const resolvedResendKey = savedSmtp.resendApiKey || resendApiKey;
+    const customSmtpPayload = (useCustomSmtp && smtpHost && smtpUser && smtpPass) || resolvedResendKey ? {
+      host: smtpHost || savedSmtp.host,
+      port: Number(smtpPort || savedSmtp.port) || 587,
+      user: smtpUser || savedSmtp.user,
+      pass: smtpPass || savedSmtp.pass,
+      from: smtpFrom || savedSmtp.from,
+      resendApiKey: resolvedResendKey
     } : null;
 
     // 1. Return AUTOMATICALLY to the cards list right away (no black screen or waiting)
@@ -709,7 +766,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
         console.warn('Erro ao gerar base64 do PDF para envio:', pdfErr);
       }
 
-      // 2. Send email via Express server endpoint
+      // 2. Send email via Express/Vercel endpoint
       const res = await fetch('/api/send-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -717,6 +774,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
           to: targetEmail,
           subject: fixedSubject,
           body: bodyToSend,
+          directPdfUrl,
           pdfBase64,
           pdfFilename: fileName,
           studentName: currentFicha.nomeAluno,
@@ -860,7 +918,11 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     }
   };
 
-  const triggerAutomaticEmailNotification = async (ficha: FichaTCC, targetEmail: string) => {
+  const triggerAutomaticEmailNotification = async (
+    ficha: FichaTCC,
+    targetEmail: string,
+    directPdfUrl?: string
+  ) => {
     setIsAutoSendingEmail(true);
     setFichaForEmailExport(ficha);
     setAutoSendResult({
@@ -869,8 +931,12 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     });
 
     try {
-      const isApproved = ficha.status === 'aprovado';
       const appUrl = window.location.origin;
+      const resolvedDirectPdfUrl =
+        directPdfUrl ||
+        ((ficha.status === 'aprovado' || ficha.status === 'concluido') && ficha.downloadToken
+          ? buildDirectPdfDownloadUrl(ficha.id, ficha.downloadToken, appUrl)
+          : '');
 
       let pdfBase64: string | undefined = undefined;
       let pdfFilename: string | undefined = undefined;
@@ -886,15 +952,20 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
         console.warn('PDF não anexado ao disparo em segundo plano:', pdfErr);
       }
 
-      // Load persistent SMTP settings so automatic dispatch uses them
+      // Load persistent SMTP / Resend settings so automatic dispatch uses them
       const savedSmtp = storageService.getSmtpConfig();
-      const customSmtpPayload = (savedSmtp.enabled || (useCustomSmtp && smtpHost && smtpUser && smtpPass)) ? {
-        host: savedSmtp.host || smtpHost,
-        port: Number(savedSmtp.port || smtpPort) || 587,
-        user: savedSmtp.user || smtpUser,
-        pass: savedSmtp.pass || smtpPass,
-        from: savedSmtp.from || smtpFrom
-      } : null;
+      const resolvedResendKey = savedSmtp.resendApiKey || resendApiKey;
+      const customSmtpPayload =
+        savedSmtp.enabled || (useCustomSmtp && smtpHost && smtpUser && smtpPass) || resolvedResendKey
+          ? {
+              host: savedSmtp.host || smtpHost,
+              port: Number(savedSmtp.port || smtpPort) || 587,
+              user: savedSmtp.user || smtpUser,
+              pass: savedSmtp.pass || smtpPass,
+              from: savedSmtp.from || smtpFrom,
+              resendApiKey: resolvedResendKey
+            }
+          : null;
 
       const res = await fetch('/api/send-status-notification', {
         method: 'POST',
@@ -908,6 +979,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
           nota: ficha.nota,
           parecerOrientador: ficha.parecerOrientador,
           appUrl,
+          directPdfUrl: resolvedDirectPdfUrl || undefined,
           pdfBase64,
           pdfFilename,
           customSmtp: customSmtpPayload
@@ -970,6 +1042,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     const hasParecerText = Boolean(parecerText?.trim());
     const isNewOrUpdatedParecer = hasParecerText && parecerText.trim() !== (selectedFicha.parecerOrientador || '').trim();
     const resolvedStudentEmail = (alunoEmailInput || selectedFicha.usuarioEmail || '').trim();
+    const downloadToken = selectedFicha.downloadToken || generateDownloadToken();
 
     const updatedFicha: FichaTCC = {
       ...selectedFicha,
@@ -981,6 +1054,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       usuarioEmail: resolvedStudentEmail || selectedFicha.usuarioEmail,
       assinaturaUrl: assinaturaUrl || selectedFicha.assinaturaUrl || getSignatureForProfessor(selectedFicha.professorOrientador || currentUser.name),
       professorOrientador: selectedFicha.professorOrientador || currentUser.name,
+      downloadToken,
       ultimaAtualizacao: new Date().toISOString()
     };
 
@@ -995,7 +1069,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     setEmailModalFicha(null);
     setIsSavingReview(false);
 
-    const isApproved = statusInput === 'aprovado';
+    const isApproved = statusInput === 'aprovado' || statusInput === 'concluido';
+    const directPdfUrl = isApproved ? buildDirectPdfDownloadUrl(updatedFicha.id, downloadToken) : '';
     const notifData = buildNotificationData(
       updatedFicha,
       resolvedStudentEmail,
@@ -1004,7 +1079,10 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       notaInput,
       parecerText,
       currentUser.name || updatedFicha.professorOrientador || 'Prof. Orientador',
-      updatedFicha.tituloTrabalho || 'Trabalho de Conclusão de Curso'
+      updatedFicha.tituloTrabalho || 'Trabalho de Conclusão de Curso',
+      undefined,
+      undefined,
+      directPdfUrl
     );
     setPostSaveNotification(notifData);
 
@@ -1034,6 +1112,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     const hasParecerText = Boolean(parecerText?.trim());
     const isNewOrUpdatedParecer = hasParecerText && parecerText.trim() !== (currentFichaTarget.parecerOrientador || '').trim();
     const resolvedStudentEmail = (alunoEmailInput || currentFichaTarget.usuarioEmail || '').trim();
+    const downloadToken = currentFichaTarget.downloadToken || generateDownloadToken();
 
     const updatedFicha: FichaTCC = {
       ...currentFichaTarget,
@@ -1045,6 +1124,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       usuarioEmail: resolvedStudentEmail || currentFichaTarget.usuarioEmail,
       assinaturaUrl: assinaturaUrl || currentFichaTarget.assinaturaUrl || getSignatureForProfessor(currentFichaTarget.professorOrientador || currentUser.name),
       professorOrientador: currentFichaTarget.professorOrientador || currentUser.name,
+      downloadToken,
       ultimaAtualizacao: new Date().toISOString()
     };
 
@@ -1059,7 +1139,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     setEmailModalFicha(null);
     setIsSavingReview(false);
 
-    const isApproved = statusInput === 'aprovado';
+    const isApproved = statusInput === 'aprovado' || statusInput === 'concluido';
+    const directPdfUrl = isApproved ? buildDirectPdfDownloadUrl(updatedFicha.id, downloadToken) : '';
     const notifData = buildNotificationData(
       updatedFicha,
       resolvedStudentEmail,
@@ -1069,7 +1150,9 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
       parecerText,
       currentUser.name || updatedFicha.professorOrientador || 'Prof. Orientador',
       updatedFicha.tituloTrabalho || 'Trabalho de Conclusão de Curso',
-      Boolean(resolvedStudentEmail && resolvedStudentEmail.includes('@'))
+      Boolean(resolvedStudentEmail && resolvedStudentEmail.includes('@')),
+      undefined,
+      directPdfUrl
     );
     setPostSaveNotification(notifData);
 
@@ -1082,7 +1165,7 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
 
     // 5. Background email dispatch
     if (resolvedStudentEmail && resolvedStudentEmail.includes('@')) {
-      triggerAutomaticEmailNotification(updatedFicha, resolvedStudentEmail);
+      triggerAutomaticEmailNotification(updatedFicha, resolvedStudentEmail, directPdfUrl);
     }
   };
 
@@ -2863,6 +2946,31 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
                 "{postSaveNotification.parecerText || 'Parecer de acompanhamento registrado no sistema.'}"
               </p>
             </div>
+
+            {/* Direct Approved PDF Link Confirmation Box */}
+            {postSaveNotification.isApproved && postSaveNotification.directPdfUrl && (
+              <div className="p-3 bg-emerald-950/40 border border-emerald-700/60 rounded-xl flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider flex items-center space-x-1">
+                    <Download className="w-3 h-3" />
+                    <span>Botão / Link Direto de Download em PDF Incluído</span>
+                  </span>
+                  <p className="text-[11px] text-emerald-200/90 truncate mt-0.5">
+                    {postSaveNotification.directPdfUrl}
+                  </p>
+                </div>
+                <a
+                  href={postSaveNotification.directPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg shrink-0 flex items-center space-x-1 no-underline"
+                  title="Testar link de download direto do aluno"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Testar</span>
+                </a>
+              </div>
+            )}
 
             {/* Delivery Methods Section */}
             <div className="space-y-2 pt-1">
