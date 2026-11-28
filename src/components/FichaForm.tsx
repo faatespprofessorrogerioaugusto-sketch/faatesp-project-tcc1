@@ -19,7 +19,8 @@ import {
   Lock,
   Unlock,
   Sparkles,
-  AlertTriangle
+  AlertTriangle,
+  Archive
 } from 'lucide-react';
 import { getSignatureForProfessor } from '../utils/signatures';
 import { storageService, isFichaSubmetivel } from '../services/storage';
@@ -73,6 +74,7 @@ export const FichaForm: React.FC<FichaFormProps> = ({
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Validation states
+  const isReadOnlyArchived = currentUser.role === 'aluno' && Boolean(formData.arquivada);
   // Requisito 2: obrigar a preencher o título/tema senão não pode entrar nos outros campos
   const isTituloPreenchido = Boolean(formData.tituloTrabalho && formData.tituloTrabalho.trim().length >= 3);
 
@@ -375,6 +377,11 @@ export const FichaForm: React.FC<FichaFormProps> = ({
     if (e) e.preventDefault();
     setErrorMessage(null);
 
+    if (isReadOnlyArchived) {
+      setErrorMessage('Esta ficha foi arquivada pelo orientador e está disponível apenas para consulta e exportação.');
+      return;
+    }
+
     // 1. Validar Título/Tema do TCC (apenas para alunos)
     if (!isTituloPreenchido && currentUser.role !== 'orientador') {
       setErrorMessage(
@@ -460,60 +467,73 @@ export const FichaForm: React.FC<FichaFormProps> = ({
         <div>
           <div className="flex items-center space-x-2">
             <h2 className="text-xl font-bold text-white">
-              Editar Ficha de Atividade TCC
+              {isReadOnlyArchived ? 'Consultar Ficha de Atividade TCC' : 'Editar Ficha de Atividade TCC'}
             </h2>
-            <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/80 flex items-center space-x-1">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{autoSaveStatus}</span>
-            </span>
+            {isReadOnlyArchived ? (
+              <span className="text-[11px] font-bold text-indigo-300 bg-indigo-950/80 px-2.5 py-0.5 rounded border border-indigo-700/80 flex items-center space-x-1">
+                <Archive className="w-3.5 h-3.5" />
+                <span>Arquivada · Somente Leitura</span>
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/80 flex items-center space-x-1">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{autoSaveStatus}</span>
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Seus dados são salvos continuamente para que você possa sair e voltar sem perder nenhuma alteração.
+            {isReadOnlyArchived
+              ? 'Esta ficha foi encerrada e arquivada pelo orientador. Você pode consultar todos os dados e baixar em PDF ou Word.'
+              : 'Seus dados são salvos continuamente para que você possa sair e voltar sem perder nenhuma alteração.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={handleClearForm}
-            className="flex-1 sm:flex-initial px-3 py-2 bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/80 font-medium text-xs sm:text-sm rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer"
-            title="Limpar campos editáveis do formulário"
-          >
-            <RotateCcw className="w-4 h-4 text-rose-400" />
-            <span>Limpar Campos</span>
-          </button>
+          {!isReadOnlyArchived && (
+            <>
+              <button
+                type="button"
+                onClick={handleClearForm}
+                className="flex-1 sm:flex-initial px-3 py-2 bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 border border-rose-800/80 font-medium text-xs sm:text-sm rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer"
+                title="Limpar campos editáveis do formulário"
+              >
+                <RotateCcw className="w-4 h-4 text-rose-400" />
+                <span>Limpar Campos</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              handleSubmit(e);
-            }}
-            disabled={isSaving}
-            className={`flex-1 sm:flex-initial px-4 py-2 font-bold text-xs sm:text-sm rounded-lg shadow-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
-              justSaved
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/50 scale-[1.02]'
-                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-900/50 active:scale-95'
-            }`}
-            title="Salvar alterações na ficha de TCC"
-          >
-            {isSaving ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin text-white" />
-                <span>Salvando...</span>
-              </>
-            ) : justSaved ? (
-              <>
-                <Check className="w-4 h-4 text-emerald-200" />
-                <span>Salvo com Sucesso!</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4" />
-                <span>Salvar Ficha</span>
-              </>
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleSubmit(e);
+                }}
+                disabled={isSaving}
+                className={`flex-1 sm:flex-initial px-4 py-2 font-bold text-xs sm:text-sm rounded-lg shadow-lg transition-all flex items-center justify-center space-x-1.5 cursor-pointer ${
+                  justSaved
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/50 scale-[1.02]'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-900/50 active:scale-95'
+                }`}
+                title="Salvar alterações na ficha de TCC"
+              >
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                    <span>Salvando...</span>
+                  </>
+                ) : justSaved ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-200" />
+                    <span>Salvo com Sucesso!</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Salvar Ficha</span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
 
           {/* Direct Export Buttons staying in place */}
           <button
@@ -624,7 +644,23 @@ export const FichaForm: React.FC<FichaFormProps> = ({
         </div>
       )}
 
+      {/* Archived Read-Only Banner for Students */}
+      {isReadOnlyArchived && (
+        <div className="p-4 bg-indigo-950/80 border-2 border-indigo-500/70 text-indigo-100 rounded-2xl text-xs sm:text-sm flex items-start space-x-3 shadow-lg">
+          <Lock className="w-5 h-5 text-indigo-300 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-indigo-200">
+              Ficha Arquivada no Histórico ({formData.loteArquivamento || formData.semestre || 'Semestre Encerrado'}) — Modo Somente Consulta
+            </p>
+            <p className="text-xs text-slate-300">
+              Os campos abaixo estão bloqueados para preservar o registro oficial avaliado pelo orientador. Utilize os botões acima ou abaixo para baixar o PDF ou Word oficial.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* 1. Identification Block */}
+      <fieldset disabled={isReadOnlyArchived} className="space-y-8 border-0 p-0 m-0 min-w-0">
       <div className="bg-[#0d1527] p-6 rounded-2xl border border-slate-800 shadow-xl space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
           <h3 className="text-sm font-bold text-white uppercase tracking-wide flex items-center space-x-2">
@@ -1177,9 +1213,10 @@ export const FichaForm: React.FC<FichaFormProps> = ({
           </div>
         </div>
       )}
+      </fieldset>
 
       {/* Real-time Save Status Notice Banner (at the footer where the user is looking!) */}
-      {justSaved && (
+      {justSaved && !isReadOnlyArchived && (
         <div className="p-4 bg-emerald-950/95 border-2 border-emerald-500 text-emerald-200 rounded-2xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xl animate-fadeIn">
           <div className="flex items-center space-x-2">
             <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0" />
@@ -1222,51 +1259,67 @@ export const FichaForm: React.FC<FichaFormProps> = ({
           <span>Exportar Word</span>
         </button>
 
-        {onNavigateMain && (
-          <button
-            type="button"
-            onClick={() => {
-              handleSubmit();
-              setTimeout(() => {
-                onNavigateMain();
-              }, 400);
-            }}
-            className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs sm:text-sm rounded-xl border border-slate-700 transition-colors flex items-center space-x-1.5 cursor-pointer"
-            title="Salvar alterações e voltar para a Tela Inicial"
-          >
-            <Home className="w-4 h-4 text-blue-400" />
-            <span>Salvar & Voltar</span>
-          </button>
-        )}
+        {isReadOnlyArchived ? (
+          onNavigateMain && (
+            <button
+              type="button"
+              onClick={onNavigateMain}
+              className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg transition-colors flex items-center space-x-2 cursor-pointer"
+              title="Retornar para a Tela Inicial"
+            >
+              <Home className="w-4 h-4" />
+              <span>Voltar para Tela Inicial</span>
+            </button>
+          )
+        ) : (
+          <>
+            {onNavigateMain && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleSubmit();
+                  setTimeout(() => {
+                    onNavigateMain();
+                  }, 400);
+                }}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs sm:text-sm rounded-xl border border-slate-700 transition-colors flex items-center space-x-1.5 cursor-pointer"
+                title="Salvar alterações e voltar para a Tela Inicial"
+              >
+                <Home className="w-4 h-4 text-blue-400" />
+                <span>Salvar & Voltar</span>
+              </button>
+            )}
 
-        <button
-          type="button"
-          onClick={() => handleSubmit()}
-          disabled={isSaving}
-          className={`px-6 py-2.5 font-bold text-sm rounded-xl shadow-lg transition-all duration-200 flex items-center space-x-2 cursor-pointer ${
-            justSaved
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/50 scale-[1.02]'
-              : 'bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-blue-900/50'
-          }`}
-          title="Salvar alterações permanentemente"
-        >
-          {isSaving ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Salvando dados...</span>
-            </>
-          ) : justSaved ? (
-            <>
-              <Check className="w-4 h-4 text-emerald-200" />
-              <span>Alterações Salvas com Sucesso!</span>
-            </>
-          ) : (
-            <>
-              <Save className="w-4 h-4" />
-              <span>Salvar Alterações</span>
-            </>
-          )}
-        </button>
+            <button
+              type="button"
+              onClick={() => handleSubmit()}
+              disabled={isSaving}
+              className={`px-6 py-2.5 font-bold text-sm rounded-xl shadow-lg transition-all duration-200 flex items-center space-x-2 cursor-pointer ${
+                justSaved
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/50 scale-[1.02]'
+                  : 'bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-blue-900/50'
+              }`}
+              title="Salvar alterações permanentemente"
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando dados...</span>
+                </>
+              ) : justSaved ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-200" />
+                  <span>Alterações Salvas com Sucesso!</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
+          </>
+        )}
       </div>
       {/* Clear Form Confirmation Modal */}
       {showClearConfirm && (

@@ -475,6 +475,10 @@ export const storageService = {
           nota: existingMatch.nota || updatedFicha.nota,
           status: existingMatch.status !== 'rascunho' ? existingMatch.status : updatedFicha.status,
           orientacoes: existingMatch.orientacoes?.length ? existingMatch.orientacoes : updatedFicha.orientacoes,
+          arquivada: existingMatch.arquivada ?? updatedFicha.arquivada,
+          dataArquivamento: existingMatch.dataArquivamento || updatedFicha.dataArquivamento,
+          loteArquivamento: existingMatch.loteArquivamento || updatedFicha.loteArquivamento,
+          arquivadaPor: existingMatch.arquivadaPor || updatedFicha.arquivadaPor,
           ultimaAtualizacao: new Date().toISOString()
         };
         const matchIdx = fichas.findIndex((f) => f.id === existingMatch.id);
@@ -483,7 +487,7 @@ export const storageService = {
         }
         const filteredFichas = fichas.filter((f) => f.id === existingMatch.id || f.id !== updatedFicha.id);
         const sortedFichas = sortFichasDeterministically(filteredFichas);
-        localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(sortedFichas));
+        localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sortedFichas)));
         this.setActiveFichaId(existingMatch.id);
         return;
       }
@@ -496,10 +500,27 @@ export const storageService = {
       }
 
       const sortedFichas = sortFichasDeterministically(fichas);
-      localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(sortedFichas));
+      localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sortedFichas)));
       this.setActiveFichaId(ficha.id);
     } catch (e) {
       console.error('Error saving ficha', e);
+    }
+  },
+
+  saveFichasBulk(updatedList: FichaTCC[]): void {
+    try {
+      const existing = this.getFichas();
+      const map = new Map<string, FichaTCC>();
+      existing.forEach((f) => map.set(f.id, f));
+      updatedList.forEach((f) => {
+        if (!isFichaEmpty(f)) {
+          map.set(f.id, f);
+        }
+      });
+      const sorted = sortFichasDeterministically(Array.from(map.values()));
+      localStorage.setItem(STORAGE_KEY_FICHAS, JSON.stringify(cleanForStorage(sorted)));
+    } catch (e) {
+      console.error('Error saving fichas in bulk', e);
     }
   },
 

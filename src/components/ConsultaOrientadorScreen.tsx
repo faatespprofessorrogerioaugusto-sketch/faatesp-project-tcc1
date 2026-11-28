@@ -31,7 +31,11 @@ import {
   Check,
   Home,
   ArrowLeft,
-  Loader2
+  Loader2,
+  Archive,
+  ArchiveRestore,
+  Layers,
+  Database
 } from 'lucide-react';
 import { FichaTCC, User as UserType } from '../types';
 import { exportToPdf, generatePdf, generatePdfFile, generatePdfBase64 } from '../utils/exportPdf';
@@ -62,6 +66,8 @@ interface ConsultaOrientadorScreenProps {
   fichas: FichaTCC[];
   onSaveFicha: (ficha: FichaTCC) => void;
   onDeleteFicha?: (fichaId: string) => void;
+  onArchiveFichas?: (ids: string[], loteNome: string) => Promise<void> | void;
+  onRestoreFichas?: (ids: string[]) => Promise<void> | void;
   onRefreshFichas?: () => Promise<void> | void;
   onSelectFichaForPreview?: (ficha: FichaTCC) => void;
   onNavigateToEdit: (ficha: FichaTCC) => void;
@@ -73,6 +79,8 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
   fichas,
   onSaveFicha,
   onDeleteFicha,
+  onArchiveFichas,
+  onRestoreFichas,
   onRefreshFichas,
   onSelectFichaForPreview,
   onNavigateToEdit,
@@ -84,11 +92,28 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     setLocalFichas(fichas);
   }, [fichas]);
 
+  const [viewMode, setViewMode] = useState<'ativas' | 'arquivadas'>('ativas');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [cursoFilter, setCursoFilter] = useState<string>('todos');
+  const [loteFilter, setLoteFilter] = useState<string>('todos');
   const [selectedFicha, setSelectedFicha] = useState<FichaTCC | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Archiving & Workspace Clearing modal states
+  const getDefaultLoteLabel = () => {
+    const now = new Date();
+    const sem = now.getMonth() < 6 ? 1 : 2;
+    return `Turma ${now.getFullYear()}/${sem}`;
+  };
+  const [showBatchArchiveModal, setShowBatchArchiveModal] = useState<boolean>(false);
+  const [batchArchiveScope, setBatchArchiveScope] = useState<'todas' | 'aprovadas' | 'curso'>('todas');
+  const [batchArchiveCurso, setBatchArchiveCurso] = useState<string>('');
+  const [batchArchiveLabel, setBatchArchiveLabel] = useState<string>(() => getDefaultLoteLabel());
+  const [downloadBackupOnArchive, setDownloadBackupOnArchive] = useState<boolean>(true);
+  const [archiveSingleFichaModal, setArchiveSingleFichaModal] = useState<FichaTCC | null>(null);
+  const [singleArchiveLabel, setSingleArchiveLabel] = useState<string>('');
+  const [restoreBatchConfirm, setRestoreBatchConfirm] = useState<{ loteName: string; ids: string[] } | null>(null);
 
   // Form states inside review modal
   const [parecerText, setParecerText] = useState('');
@@ -188,6 +213,10 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
         setSelectedFicha(null);
         setEmailModalFicha(null);
         setDeleteModalFicha(null);
+        setShowBatchArchiveModal(false);
+        setArchiveSingleFichaModal(null);
+        setRestoreBatchConfirm(null);
+        setPostSaveNotification(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -324,47 +353,251 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
     fetchEmailHistory();
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelectedFicha(null);
-        setEmailModalFicha(null);
-        setDeleteModalFicha(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Only display valid fichas: either already evaluated by Orientador OR with minimum required academic content
-  const activeValidFichas = localFichas.filter(f => {
+  // Only display valid fichas: archived, already evaluated by Orientador, OR with minimum required academic content
+  const allValidFichas = localFichas.filter(f => {
     if (!f || isFichaEmpty(f)) return false;
-    // Always show if orientador has given a grade or parecer
-    if (f.parecerOrientador?.trim() || f.nota) return true;
+    // Always preserve archived fichas or fichas already evaluated by orientador
+    if (f.arquivada || f.parecerOrientador?.trim() || f.nota) return true;
     // Otherwise only show if student filled minimum academic content
     return isFichaSubmetivel(f).isValid;
   });
 
-  // Extract unique courses for filter
-  const cursosDisponiveis = Array.from(new Set(activeValidFichas.map(f => f.curso).filter(Boolean)));
+  const activeFichasList = allValidFichas.filter(f => !f.arquivada);
+  const archivedFichasList = allValidFichas.filter(f => Boolean(f.arquivada));
+
+  // Extract available archive batches (lotes) and active courses
+  const lotesDisponiveis = Array.from(
+    new Set(archivedFichasList.map(f => f.loteArquivamento || 'Arquivo Geral').filter(Boolean))
+  );
+  const activeCursosDisponiveis = Array.from(
+    new Set(activeFichasList.map(f => f.curso).filter(Boolean))
+  );
+
+  // Current tab dataset
+  const currentTabFichas = viewMode === 'ativas' ? activeFichasList : archivedFichasList;
+
+  // Extract unique courses for current tab filter
+  const cursosDisponiveis = Array.from(new Set(currentTabFichas.map(f => f.curso).filter(Boolean)));
 
   // Filter fichas with real content
-  const filteredFichas = activeValidFichas.filter(f => {
-    const matchSearch = 
+  const filteredFichas = currentTabFichas.filter(f => {
+    const matchSearch =
       (f.nomeAluno || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (f.tituloTrabalho || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (f.curso || '').toLowerCase().includes(searchTerm.toLowerCase());
-    
+      (f.curso || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.loteArquivamento || '').toLowerCase().includes(searchTerm.toLowerCase());
+
     const matchStatus = statusFilter === 'todos' || f.status === statusFilter;
     const matchCurso = cursoFilter === 'todos' || f.curso === cursoFilter;
+    const matchLote =
+      viewMode === 'ativas' ||
+      loteFilter === 'todos' ||
+      (f.loteArquivamento || 'Arquivo Geral') === loteFilter;
 
-    return matchSearch && matchStatus && matchCurso;
+    return matchSearch && matchStatus && matchCurso && matchLote;
   });
 
-  // Calculate statistics only for real fichas with content
-  const totalFichas = activeValidFichas.length;
-  const pendentesParecer = activeValidFichas.filter(f => !f.parecerOrientador).length;
-  const aprovadas = activeValidFichas.filter(f => f.status === 'aprovado' || f.status === 'concluido').length;
+  // Calculate statistics for currently selected tab
+  const totalFichas = currentTabFichas.length;
+  const pendentesParecer = currentTabFichas.filter(f => !f.parecerOrientador).length;
+  const aprovadas = currentTabFichas.filter(f => f.status === 'aprovado' || f.status === 'concluido').length;
+
+  // Batch archive candidate helpers
+  const activeAprovadasList = activeFichasList.filter(
+    f => f.status === 'aprovado' || f.status === 'concluido'
+  );
+  const batchArchiveCandidates =
+    batchArchiveScope === 'todas'
+      ? activeFichasList
+      : batchArchiveScope === 'aprovadas'
+      ? activeAprovadasList
+      : activeFichasList.filter(f => f.curso === batchArchiveCurso);
+
+  const handleExportBackupJson = (listToExport: FichaTCC[], label: string) => {
+    try {
+      const safeLabel = (label || 'Backup')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const payload = {
+        sistema: 'FAATESP - Sistema de Ficha de Orientação de TCC',
+        exportadoEm: new Date().toISOString(),
+        exportadoPor: currentUser.name || currentUser.email,
+        lote: label,
+        totalFichas: listToExport.length,
+        fichas: listToExport
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `FAATESP_Backup_${safeLabel}_${dateStr}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setToastNotification({
+        type: 'success',
+        title: 'Backup JSON Exportado',
+        message: `Arquivo de segurança com ${listToExport.length} ficha(s) baixado no seu dispositivo.`
+      });
+    } catch (err) {
+      console.error('Erro ao exportar backup JSON:', err);
+    }
+  };
+
+  const handleOpenBatchArchiveModal = () => {
+    setBatchArchiveScope('todas');
+    setBatchArchiveCurso(activeCursosDisponiveis[0] || '');
+    setBatchArchiveLabel(getDefaultLoteLabel());
+    setDownloadBackupOnArchive(true);
+    setShowBatchArchiveModal(true);
+  };
+
+  const handleConfirmBatchArchive = () => {
+    const candidates = batchArchiveCandidates;
+    if (candidates.length === 0) {
+      setToastNotification({
+        type: 'warning',
+        title: 'Nenhuma ficha selecionada',
+        message: 'Não há fichas ativas correspondentes ao critério escolhido para arquivar.'
+      });
+      return;
+    }
+
+    const finalLabel = batchArchiveLabel.trim() || getDefaultLoteLabel();
+    if (downloadBackupOnArchive) {
+      handleExportBackupJson(candidates, finalLabel);
+    }
+
+    const ids = candidates.map(f => f.id);
+    const idSet = new Set(ids);
+    const nowIso = new Date().toISOString();
+    const profName = currentUser.name || currentUser.email || 'Prof. Orientador';
+
+    // Close modal synchronously (0 ms) and update UI immediately
+    setShowBatchArchiveModal(false);
+    setLocalFichas(prev =>
+      prev.map(f =>
+        idSet.has(f.id)
+          ? {
+              ...f,
+              arquivada: true,
+              dataArquivamento: nowIso,
+              loteArquivamento: finalLabel,
+              arquivadaPor: profName
+            }
+          : f
+      )
+    );
+
+    if (onArchiveFichas) {
+      onArchiveFichas(ids, finalLabel);
+    }
+
+    setToastNotification({
+      type: 'success',
+      title: '✓ Turma Arquivada com Sucesso!',
+      message: `${ids.length} ficha(s) guardada(s) no lote "${finalLabel}". Sua área de fichas ativas está limpa para receber novas turmas.`
+    });
+  };
+
+  const handleOpenSingleArchiveModal = (ficha: FichaTCC) => {
+    const suggestedLabel = ficha.semestre
+      ? `${ficha.semestre} (${new Date().getFullYear()})`
+      : getDefaultLoteLabel();
+    setSingleArchiveLabel(suggestedLabel);
+    setArchiveSingleFichaModal(ficha);
+  };
+
+  const handleConfirmSingleArchive = () => {
+    if (!archiveSingleFichaModal) return;
+    const target = archiveSingleFichaModal;
+    const finalLabel = singleArchiveLabel.trim() || getDefaultLoteLabel();
+    const nowIso = new Date().toISOString();
+    const profName = currentUser.name || currentUser.email || 'Prof. Orientador';
+
+    setArchiveSingleFichaModal(null);
+    setLocalFichas(prev =>
+      prev.map(f =>
+        f.id === target.id
+          ? {
+              ...f,
+              arquivada: true,
+              dataArquivamento: nowIso,
+              loteArquivamento: finalLabel,
+              arquivadaPor: profName
+            }
+          : f
+      )
+    );
+
+    if (onArchiveFichas) {
+      onArchiveFichas([target.id], finalLabel);
+    }
+
+    setToastNotification({
+      type: 'success',
+      title: '✓ Ficha Arquivada!',
+      message: `A ficha de ${target.nomeAluno || 'Aluno'} foi arquivada em "${finalLabel}". Ela continua disponível na aba Fichas Arquivadas e em modo somente consulta para o aluno.`
+    });
+  };
+
+  const handleRestoreSingleFicha = (ficha: FichaTCC) => {
+    setLocalFichas(prev =>
+      prev.map(f => {
+        if (f.id !== ficha.id) return f;
+        const copy = { ...f, arquivada: false };
+        delete copy.dataArquivamento;
+        delete copy.loteArquivamento;
+        delete copy.arquivadaPor;
+        return copy;
+      })
+    );
+
+    if (onRestoreFichas) {
+      onRestoreFichas([ficha.id]);
+    }
+
+    setToastNotification({
+      type: 'success',
+      title: '✓ Ficha Restaurada!',
+      message: `A ficha de ${ficha.nomeAluno || 'Aluno'} voltou para a aba Fichas Ativas.`
+    });
+  };
+
+  const handleConfirmRestoreBatch = () => {
+    if (!restoreBatchConfirm) return;
+    const { ids, loteName } = restoreBatchConfirm;
+    const idSet = new Set(ids);
+
+    setRestoreBatchConfirm(null);
+    setLocalFichas(prev =>
+      prev.map(f => {
+        if (!idSet.has(f.id)) return f;
+        const copy = { ...f, arquivada: false };
+        delete copy.dataArquivamento;
+        delete copy.loteArquivamento;
+        delete copy.arquivadaPor;
+        return copy;
+      })
+    );
+
+    if (loteFilter === loteName) {
+      setLoteFilter('todos');
+    }
+
+    if (onRestoreFichas) {
+      onRestoreFichas(ids);
+    }
+
+    setToastNotification({
+      type: 'success',
+      title: '✓ Lote Restaurado!',
+      message: `${ids.length} ficha(s) do lote "${loteName}" foram restauradas para Fichas Ativas.`
+    });
+  };
 
   const handleManualRefresh = async () => {
     if (!onRefreshFichas || isRefreshing) return;
@@ -971,14 +1204,119 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
         </div>
       </div>
 
+      {/* Workspace Tabs & Archiving Actions Bar */}
+      <div className="bg-[#0b1325] p-3.5 rounded-2xl border border-slate-800 shadow-md flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('ativas');
+              setLoteFilter('todos');
+              setCursoFilter('todos');
+            }}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer border ${
+              viewMode === 'ativas'
+                ? 'bg-amber-600/20 text-amber-300 border-amber-500/60 shadow-inner'
+                : 'bg-[#080e1b] text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Fichas Ativas</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              viewMode === 'ativas' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            }`}>
+              {activeFichasList.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('arquivadas');
+              setCursoFilter('todos');
+            }}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer border ${
+              viewMode === 'arquivadas'
+                ? 'bg-indigo-600/25 text-indigo-200 border-indigo-500/60 shadow-inner'
+                : 'bg-[#080e1b] text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+            }`}
+          >
+            <Archive className="w-4 h-4" />
+            <span>Fichas Arquivadas</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              viewMode === 'arquivadas' ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
+            }`}>
+              {archivedFichasList.length}
+            </span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {viewMode === 'ativas' ? (
+            <button
+              type="button"
+              disabled={activeFichasList.length === 0}
+              onClick={handleOpenBatchArchiveModal}
+              className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-500 hover:to-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center space-x-2 cursor-pointer border border-indigo-400/40"
+              title="Arquivar fichas desta turma para limpar a área de trabalho sem excluir nenhum registro"
+            >
+              <Archive className="w-4 h-4" />
+              <span>Arquivar Turma / Limpar Área</span>
+            </button>
+          ) : (
+            <>
+              {loteFilter !== 'todos' && filteredFichas.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRestoreBatchConfirm({
+                      loteName: loteFilter,
+                      ids: filteredFichas.map(f => f.id)
+                    })
+                  }
+                  className="px-3.5 py-2 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 text-xs font-bold rounded-xl transition-all flex items-center space-x-1.5 cursor-pointer"
+                  title="Restaurar todas as fichas deste lote de volta para Fichas Ativas"
+                >
+                  <ArchiveRestore className="w-4 h-4 text-emerald-400" />
+                  <span>Restaurar Lote ({filteredFichas.length})</span>
+                </button>
+              )}
+
+              {archivedFichasList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExportBackupJson(
+                      loteFilter === 'todos' ? archivedFichasList : filteredFichas,
+                      loteFilter === 'todos' ? 'Todas_Arquivadas' : loteFilter
+                    )
+                  }
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-xl transition-all flex items-center space-x-1.5 cursor-pointer"
+                  title="Baixar cópia de segurança em JSON das fichas arquivadas"
+                >
+                  <Database className="w-4 h-4 text-indigo-400" />
+                  <span>Exportar Backup (.JSON)</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Statistics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-[#0b1325] p-5 rounded-2xl border border-slate-800 shadow-md flex items-center space-x-4">
-          <div className="p-3 bg-blue-950/80 text-blue-400 border border-blue-800/80 rounded-xl shrink-0">
-            <BookOpen className="w-6 h-6" />
+          <div className={`p-3 rounded-xl shrink-0 border ${
+            viewMode === 'arquivadas'
+              ? 'bg-indigo-950/80 text-indigo-400 border-indigo-800/80'
+              : 'bg-blue-950/80 text-blue-400 border-blue-800/80'
+          }`}>
+            {viewMode === 'arquivadas' ? <Archive className="w-6 h-6" /> : <BookOpen className="w-6 h-6" />}
           </div>
           <div>
-            <span className="text-xs font-medium text-slate-400 block">Total de Fichas</span>
+            <span className="text-xs font-medium text-slate-400 block">
+              {viewMode === 'arquivadas' ? 'Total de Fichas Arquivadas' : 'Total de Fichas Ativas'}
+            </span>
             <span className="text-2xl font-black text-white">{totalFichas}</span>
           </div>
         </div>
@@ -988,8 +1326,12 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
             <Clock className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-xs font-medium text-slate-400 block">Aguardando Parecer</span>
-            <span className="text-2xl font-black text-amber-300">{pendentesParecer}</span>
+            <span className="text-xs font-medium text-slate-400 block">
+              {viewMode === 'arquivadas' ? 'Lotes / Turmas Guardadas' : 'Aguardando Parecer'}
+            </span>
+            <span className="text-2xl font-black text-amber-300">
+              {viewMode === 'arquivadas' ? lotesDisponiveis.length : pendentesParecer}
+            </span>
           </div>
         </div>
 
@@ -1039,6 +1381,23 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
               <option value="aprovado" className="bg-slate-900 text-white">Aprovado</option>
             </select>
           </div>
+
+          {/* Lote / Turma Filter (Archived Tab) */}
+          {viewMode === 'arquivadas' && lotesDisponiveis.length > 0 && (
+            <div className="flex items-center space-x-1.5 bg-indigo-950/70 border border-indigo-700/80 rounded-xl px-3 py-1.5">
+              <Layers className="w-3.5 h-3.5 text-indigo-400" />
+              <select
+                value={loteFilter}
+                onChange={(e) => setLoteFilter(e.target.value)}
+                className="bg-transparent text-xs text-indigo-200 font-semibold focus:outline-none cursor-pointer"
+              >
+                <option value="todos" className="bg-slate-900 text-white">Todos os Lotes / Turmas</option>
+                {lotesDisponiveis.map(l => (
+                  <option key={l} value={l} className="bg-slate-900 text-white">{l}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Curso Filter */}
           {cursosDisponiveis.length > 0 && (
@@ -1109,6 +1468,21 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
                     {ficha.status}
                   </span>
                 </div>
+
+                {/* Archive Batch Banner (when viewing archived ficha) */}
+                {ficha.arquivada && (
+                  <div className="mb-3 px-2.5 py-1.5 rounded-lg bg-indigo-950/70 border border-indigo-700/60 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="flex items-center space-x-1.5 font-bold text-indigo-300 truncate">
+                      <Archive className="w-3 h-3 text-indigo-400 shrink-0" />
+                      <span className="truncate">{ficha.loteArquivamento || 'Arquivo Geral'}</span>
+                    </span>
+                    {ficha.dataArquivamento && (
+                      <span className="text-indigo-400/90 shrink-0">
+                        {new Date(ficha.dataArquivamento).toLocaleDateString('pt-BR')}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/* Title and Student Info */}
                 <h3 className="text-sm font-bold text-white group-hover:text-amber-300 transition-colors line-clamp-2 mb-2">
@@ -1220,6 +1594,28 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
                     <span>Enviar E-mail</span>
                   </button>
 
+                  {ficha.arquivada ? (
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreSingleFicha(ficha)}
+                      className="py-1.5 px-2 bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 text-[11px] font-bold rounded-lg transition-colors flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Restaurar esta ficha de volta para Fichas Ativas"
+                    >
+                      <ArchiveRestore className="w-3 h-3 text-emerald-400" />
+                      <span>Restaurar</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSingleArchiveModal(ficha)}
+                      className="py-1.5 px-2 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/80 text-[11px] font-medium rounded-lg transition-colors flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Arquivar esta ficha individualmente para consulta futura"
+                    >
+                      <Archive className="w-3 h-3 text-indigo-400" />
+                      <span>Arquivar</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setDeleteModalFicha(ficha)}
@@ -1236,10 +1632,42 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
         })}
 
         {filteredFichas.length === 0 && (
-          <div className="col-span-full py-12 text-center bg-[#0b1325] border border-slate-800 rounded-2xl">
-            <AlertCircle className="w-10 h-10 text-slate-500 mx-auto mb-3" />
-            <h3 className="text-sm font-bold text-slate-300">Nenhuma ficha encontrada</h3>
-            <p className="text-xs text-slate-500 mt-1">Tente ajustar seus filtros ou termo de busca.</p>
+          <div className="col-span-full py-12 px-6 text-center bg-[#0b1325] border border-slate-800 rounded-2xl">
+            {viewMode === 'ativas' && activeFichasList.length === 0 ? (
+              <div className="max-w-md mx-auto space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-950/80 border border-emerald-700/60 flex items-center justify-center mx-auto">
+                  <CheckCircle className="w-6 h-6 text-emerald-400" />
+                </div>
+                <h3 className="text-base font-bold text-white">Área limpa e pronta para novas fichas!</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Não há fichas ativas no momento. Assim que os novos alunos preencherem e salvarem suas fichas de TCC, elas aparecerão automaticamente aqui.
+                </p>
+                {archivedFichasList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('arquivadas')}
+                    className="mt-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition-all inline-flex items-center space-x-2 cursor-pointer shadow"
+                  >
+                    <Archive className="w-4 h-4" />
+                    <span>Consultar {archivedFichasList.length} Ficha(s) Arquivada(s)</span>
+                  </button>
+                )}
+              </div>
+            ) : viewMode === 'arquivadas' && archivedFichasList.length === 0 ? (
+              <div className="max-w-md mx-auto space-y-2">
+                <Archive className="w-10 h-10 text-indigo-400/70 mx-auto mb-2" />
+                <h3 className="text-sm font-bold text-slate-200">Nenhuma ficha arquivada ainda</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Quando você arquivar fichas individuais ou encerrar uma turma usando &quot;Arquivar Turma / Limpar Área&quot;, todas elas ficarão guardadas aqui para consulta, download de PDF/Word ou restauração a qualquer momento.
+                </p>
+              </div>
+            ) : (
+              <>
+                <AlertCircle className="w-10 h-10 text-slate-500 mx-auto mb-3" />
+                <h3 className="text-sm font-bold text-slate-300">Nenhuma ficha encontrada</h3>
+                <p className="text-xs text-slate-500 mt-1">Tente ajustar seus filtros ou termo de busca.</p>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -2522,6 +2950,285 @@ export const ConsultaOrientadorScreen: React.FC<ConsultaOrientadorScreenProps> =
               >
                 <CheckCircle className="w-4 h-4" />
                 <span>Concluir e Voltar às Fichas</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Archive / Clear Workspace Modal */}
+      {showBatchArchiveModal && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowBatchArchiveModal(false);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div className="bg-[#0b1325] border border-indigo-500/40 rounded-2xl w-full max-w-lg shadow-2xl p-6 space-y-5 animate-fade-in">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center space-x-3">
+                <div className="p-2.5 bg-indigo-950 border border-indigo-700/80 rounded-xl text-indigo-300">
+                  <Archive className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">Arquivar Turma e Limpar Área</h3>
+                  <p className="text-xs text-slate-400">
+                    Guarde as fichas desta turma para consulta futura e libere o painel para novos alunos.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBatchArchiveModal(false)}
+                className="p-1.5 text-slate-400 hover:text-white bg-slate-800/80 hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scope Selector */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
+                Quais fichas deseja arquivar?
+              </label>
+
+              <div className="space-y-2">
+                <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                  batchArchiveScope === 'todas'
+                    ? 'bg-indigo-950/60 border-indigo-500/70 text-white'
+                    : 'bg-[#080e1b] border-slate-800 text-slate-300 hover:border-slate-700'
+                }`}>
+                  <div className="flex items-center space-x-2.5">
+                    <input
+                      type="radio"
+                      name="batchArchiveScope"
+                      checked={batchArchiveScope === 'todas'}
+                      onChange={() => setBatchArchiveScope('todas')}
+                      className="accent-indigo-500"
+                    />
+                    <span className="text-xs font-semibold">Todas as fichas ativas (Limpar área inteira)</span>
+                  </div>
+                  <span className="text-xs font-black text-indigo-300">{activeFichasList.length}</span>
+                </label>
+
+                <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                  batchArchiveScope === 'aprovadas'
+                    ? 'bg-indigo-950/60 border-indigo-500/70 text-white'
+                    : 'bg-[#080e1b] border-slate-800 text-slate-300 hover:border-slate-700'
+                }`}>
+                  <div className="flex items-center space-x-2.5">
+                    <input
+                      type="radio"
+                      name="batchArchiveScope"
+                      checked={batchArchiveScope === 'aprovadas'}
+                      onChange={() => setBatchArchiveScope('aprovadas')}
+                      className="accent-indigo-500"
+                    />
+                    <span className="text-xs font-semibold">Somente fichas Aprovadas / Concluídas</span>
+                  </div>
+                  <span className="text-xs font-black text-emerald-300">{activeAprovadasList.length}</span>
+                </label>
+
+                {activeCursosDisponiveis.length > 0 && (
+                  <div className={`p-3 rounded-xl border transition-all space-y-2 ${
+                    batchArchiveScope === 'curso'
+                      ? 'bg-indigo-950/60 border-indigo-500/70 text-white'
+                      : 'bg-[#080e1b] border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div className="flex items-center space-x-2.5">
+                        <input
+                          type="radio"
+                          name="batchArchiveScope"
+                          checked={batchArchiveScope === 'curso'}
+                          onChange={() => {
+                            setBatchArchiveScope('curso');
+                            if (!batchArchiveCurso && activeCursosDisponiveis[0]) {
+                              setBatchArchiveCurso(activeCursosDisponiveis[0]);
+                            }
+                          }}
+                          className="accent-indigo-500"
+                        />
+                        <span className="text-xs font-semibold">Somente de um Curso específico</span>
+                      </div>
+                      <span className="text-xs font-black text-blue-300">
+                        {activeFichasList.filter(f => f.curso === batchArchiveCurso).length}
+                      </span>
+                    </label>
+
+                    {batchArchiveScope === 'curso' && (
+                      <select
+                        value={batchArchiveCurso}
+                        onChange={(e) => setBatchArchiveCurso(e.target.value)}
+                        className="w-full mt-1 bg-[#0b1325] border border-indigo-600/60 rounded-lg px-3 py-2 text-xs text-white focus:outline-none"
+                      >
+                        {activeCursosDisponiveis.map(c => (
+                          <option key={c} value={c} className="bg-slate-900 text-white">
+                            {c} ({activeFichasList.filter(f => f.curso === c).length})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Batch Label Input */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
+                Nome do Lote / Turma para Consulta Futura
+              </label>
+              <input
+                type="text"
+                value={batchArchiveLabel}
+                onChange={(e) => setBatchArchiveLabel(e.target.value)}
+                placeholder="Ex: 7º Semestre Pedagogia 2026/2"
+                className="w-full bg-[#080e1b] border border-slate-700 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
+            </div>
+
+            {/* Optional JSON Backup Checkbox */}
+            <label className="flex items-start space-x-2.5 p-3 rounded-xl bg-slate-900/70 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={downloadBackupOnArchive}
+                onChange={(e) => setDownloadBackupOnArchive(e.target.checked)}
+                className="mt-0.5 accent-indigo-500"
+              />
+              <span className="text-xs text-slate-300 leading-relaxed">
+                <strong className="text-white">Baixar cópia de segurança (.JSON)</strong> automaticamente no meu computador ao confirmar o arquivamento.
+              </span>
+            </label>
+
+            {/* Reassurance Banner */}
+            <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-800/60 text-[11px] text-emerald-200 leading-relaxed">
+              <strong>Nenhuma ficha será apagada.</strong> Todas permanecerão salvas na nuvem na aba <strong>Fichas Arquivadas</strong> para consulta, impressão em PDF/Word ou restauração. Os alunos arquivados poderão acessar apenas em modo <strong>Somente Consulta</strong> (sem editar e sem gerar ficha em branco).
+            </div>
+
+            <div className="flex items-center justify-end space-x-3 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowBatchArchiveModal(false)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={batchArchiveCandidates.length === 0}
+                onClick={handleConfirmBatchArchive}
+                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition-colors shadow-lg flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Arquivar {batchArchiveCandidates.length} Ficha(s)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Individual Archive Modal */}
+      {archiveSingleFichaModal && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setArchiveSingleFichaModal(null);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-[#0b1325] border border-indigo-500/40 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4 animate-fade-in">
+            <div className="flex items-center space-x-3 text-indigo-300">
+              <div className="p-2 bg-indigo-950 border border-indigo-800 rounded-xl">
+                <Archive className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Arquivar Ficha Individual</h3>
+                <p className="text-xs text-slate-400 truncate max-w-[260px]">
+                  {archiveSingleFichaModal.nomeAluno || 'Aluno'}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              A ficha de <strong className="text-white">{archiveSingleFichaModal.nomeAluno || 'Aluno'}</strong> será movida para a aba <strong className="text-indigo-300">Fichas Arquivadas</strong>. Quando o aluno acessar o sistema novamente, verá esta ficha em modo <strong>Somente Consulta</strong> (com PDF, nota e parecer preservados).
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
+                Identificação do Lote / Pasta
+              </label>
+              <input
+                type="text"
+                value={singleArchiveLabel}
+                onChange={(e) => setSingleArchiveLabel(e.target.value)}
+                placeholder="Ex: Turma 2026/2"
+                className="w-full bg-[#080e1b] border border-slate-700 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setArchiveSingleFichaModal(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSingleArchive}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition-colors shadow-md flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Confirmar Arquivamento</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Restore Batch Confirmation Modal */}
+      {restoreBatchConfirm && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setRestoreBatchConfirm(null);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-[#0b1325] border border-emerald-500/40 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4 animate-fade-in">
+            <div className="flex items-center space-x-3 text-emerald-400">
+              <div className="p-2 bg-emerald-950 border border-emerald-800 rounded-xl">
+                <ArchiveRestore className="w-5 h-5" />
+              </div>
+              <h3 className="text-base font-bold text-white">Restaurar Lote de Fichas</h3>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Deseja restaurar <strong className="text-emerald-300">{restoreBatchConfirm.ids.length} ficha(s)</strong> do lote{' '}
+              <strong className="text-white">&quot;{restoreBatchConfirm.loteName}&quot;</strong> de volta para a aba <strong>Fichas Ativas</strong>?
+            </p>
+
+            <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setRestoreBatchConfirm(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestoreBatch}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition-colors shadow-md flex items-center space-x-1.5 cursor-pointer"
+              >
+                <ArchiveRestore className="w-3.5 h-3.5" />
+                <span>Restaurar para Ativas</span>
               </button>
             </div>
           </div>

@@ -43,6 +43,10 @@ export interface FichaTCC {
   parecerAtendido?: boolean;
   dataParecer?: string;
   dataAtendimentoParecer?: string;
+  arquivada?: boolean;
+  dataArquivamento?: string;
+  loteArquivamento?: string;
+  arquivadaPor?: string;
 }
 
 export type ActiveScreen = 'main' | 'editar' | 'preview' | 'historico' | 'consulta' | 'manual';

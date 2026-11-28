@@ -144,6 +144,89 @@ export default function App() {
     await loadFichasData(user);
   };
 
+  const handleArchiveFichas = async (ids: string[], loteNome: string) => {
+    if (!ids.length) return;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const profName = user?.name || 'Prof. Rogério Augusto';
+
+    // 1. Instant optimistic state update (0 ms)
+    setFichas((prev) =>
+      prev.map((f) =>
+        idSet.has(f.id)
+          ? {
+              ...f,
+              arquivada: true,
+              dataArquivamento: now,
+              loteArquivamento: loteNome.trim() || f.semestre || 'Arquivo Histórico',
+              arquivadaPor: profName,
+              ultimaAtualizacao: now
+            }
+          : f
+      )
+    );
+    setActiveFicha((prev) =>
+      prev && idSet.has(prev.id)
+        ? {
+            ...prev,
+            arquivada: true,
+            dataArquivamento: now,
+            loteArquivamento: loteNome.trim() || prev.semestre || 'Arquivo Histórico',
+            arquivadaPor: profName,
+            ultimaAtualizacao: now
+          }
+        : prev
+    );
+
+    // 2. Persist in localStorage, backend, and Firestore batch
+    try {
+      await cloudStorageService.archiveFichas(ids, loteNome, profName);
+    } catch (err) {
+      console.warn('Erro ao arquivar fichas no cloudStorage:', err);
+    }
+  };
+
+  const handleRestoreFichas = async (ids: string[]) => {
+    if (!ids.length) return;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+
+    // 1. Instant optimistic state update (0 ms)
+    setFichas((prev) =>
+      prev.map((f) =>
+        idSet.has(f.id)
+          ? {
+              ...f,
+              arquivada: false,
+              dataArquivamento: undefined,
+              loteArquivamento: undefined,
+              arquivadaPor: undefined,
+              ultimaAtualizacao: now
+            }
+          : f
+      )
+    );
+    setActiveFicha((prev) =>
+      prev && idSet.has(prev.id)
+        ? {
+            ...prev,
+            arquivada: false,
+            dataArquivamento: undefined,
+            loteArquivamento: undefined,
+            arquivadaPor: undefined,
+            ultimaAtualizacao: now
+          }
+        : prev
+    );
+
+    // 2. Persist in localStorage, backend, and Firestore batch
+    try {
+      await cloudStorageService.restoreFichas(ids);
+    } catch (err) {
+      console.warn('Erro ao restaurar fichas no cloudStorage:', err);
+    }
+  };
+
   // 1. Separate Login Screen Gate
   if (!user) {
     return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
@@ -167,7 +250,8 @@ export default function App() {
         activeScreen={activeScreen}
         onNavigate={setActiveScreen}
         onLogout={handleLogout}
-        hasUnreadParecer={Boolean(currentFicha?.parecerOrientador?.trim() && !currentFicha?.parecerAtendido)}
+        hasUnreadParecer={Boolean(currentFicha?.parecerOrientador?.trim() && !currentFicha?.parecerAtendido && !currentFicha?.arquivada)}
+        isFichaArchived={Boolean(user.role === 'aluno' && currentFicha?.arquivada)}
       />
 
       {/* Main Content Area */}
@@ -187,6 +271,8 @@ export default function App() {
             fichas={fichas}
             onSaveFicha={handleSaveFicha}
             onDeleteFicha={handleDeleteFicha}
+            onArchiveFichas={handleArchiveFichas}
+            onRestoreFichas={handleRestoreFichas}
             onRefreshFichas={() => loadFichasData(user, true)}
             onSelectFichaForPreview={(ficha) => {
               storageService.setActiveFichaId(ficha.id);
@@ -215,6 +301,7 @@ export default function App() {
         {activeScreen === 'preview' && (
           <PreviewWithExport
             ficha={currentFicha}
+            canEdit={!(user.role === 'aluno' && Boolean(currentFicha?.arquivada))}
             onNavigateMain={() => setActiveScreen('main')}
             onNavigateEdit={() => setActiveScreen('editar')}
           />

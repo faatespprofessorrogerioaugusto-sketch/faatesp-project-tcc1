@@ -14,7 +14,8 @@ import {
   CheckCircle2,
   User as UserIcon,
   GraduationCap,
-  Loader2
+  Loader2,
+  Archive
 } from 'lucide-react';
 import { generatePdf } from '../utils/exportPdf';
 import { generateDocx } from '../utils/exportDocx';
@@ -142,16 +143,24 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({
             >
               <div className="space-y-3">
                 {/* Status Badges */}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#0b1b36] text-blue-400 border border-blue-800/60">
                     {ficha.curso || 'Curso FAATESP'}
                   </span>
 
-                  {isActive && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-800">
-                      Ficha Ativa Em Uso
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {ficha.arquivada && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-950/90 text-indigo-300 border border-indigo-700 inline-flex items-center space-x-1">
+                        <Archive className="w-3 h-3" />
+                        <span>Arquivada{ficha.loteArquivamento ? ` · ${ficha.loteArquivamento}` : ''}</span>
+                      </span>
+                    )}
+                    {isActive && !ficha.arquivada && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-800">
+                        Ficha Ativa Em Uso
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Title & Student */}
@@ -196,7 +205,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({
                     className="px-2.5 py-1.5 bg-[#0b1b36] hover:bg-blue-900/40 text-blue-300 font-medium text-xs rounded-lg border border-blue-800/60 transition-colors flex items-center space-x-1 cursor-pointer"
                   >
                     <FileEdit className="w-3.5 h-3.5" />
-                    <span>Editar</span>
+                    <span>{currentUser.role === 'aluno' && ficha.arquivada ? 'Consultar' : 'Editar'}</span>
                   </button>
 
                   <button
@@ -230,13 +239,15 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({
                   </button>
                 </div>
 
-                <button
-                  onClick={() => handleDelete(ficha.id, ficha.tituloTrabalho)}
-                  className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                  title="Excluir Ficha"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {!(currentUser.role === 'aluno' && ficha.arquivada) && (
+                  <button
+                    onClick={() => handleDelete(ficha.id, ficha.tituloTrabalho)}
+                    className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                    title="Excluir Ficha"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
           );

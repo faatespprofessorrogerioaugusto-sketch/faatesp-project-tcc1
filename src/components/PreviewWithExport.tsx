@@ -15,12 +15,14 @@ import {
 
 interface PreviewWithExportProps {
   ficha: FichaTCC;
+  canEdit?: boolean;
   onNavigateMain?: () => void;
   onNavigateEdit: () => void;
 }
 
 export const PreviewWithExport: React.FC<PreviewWithExportProps> = ({
   ficha,
+  canEdit = true,
   onNavigateMain,
   onNavigateEdit
 }) => {
@@ -99,14 +101,20 @@ export const PreviewWithExport: React.FC<PreviewWithExportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onNavigateEdit}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition-colors flex items-center space-x-1.5 cursor-pointer"
-          >
-            <FileEdit className="w-3.5 h-3.5 text-blue-400" />
-            <span>Editar</span>
-          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={onNavigateEdit}
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition-colors flex items-center space-x-1.5 cursor-pointer"
+            >
+              <FileEdit className="w-3.5 h-3.5 text-blue-400" />
+              <span>Editar</span>
+            </button>
+          ) : (
+            <span className="px-3 py-2 bg-indigo-950/80 text-indigo-300 text-xs font-bold rounded-xl border border-indigo-700/70">
+              Ficha Arquivada (Somente Consulta)
+            </span>
+          )}
 
           <button
             type="button"

@@ -19,7 +19,11 @@
         "logoUrl": { "type": "string" },
         "parecerOrientador": { "type": "string" },
         "dataParecer": { "type": "string" },
-        "orientacoes": { "type": "array" }
+        "orientacoes": { "type": "array" },
+        "arquivada": { "type": "boolean" },
+        "dataArquivamento": { "type": "string" },
+        "loteArquivamento": { "type": "string" },
+        "arquivadaPor": { "type": "string" }
       }
     },
     "users": {

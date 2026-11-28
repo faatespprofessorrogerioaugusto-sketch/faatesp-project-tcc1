@@ -20,7 +20,9 @@ import {
   FileText,
   Bell,
   ArrowRight,
-  ShieldCheck
+  ShieldCheck,
+  Archive,
+  Lock
 } from 'lucide-react';
 import { generatePdf } from '../utils/exportPdf';
 import { generateDocx } from '../utils/exportDocx';
@@ -51,6 +53,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const hasBiblio = Boolean(activeFicha.bibliografia?.trim());
 
   const isAprovada = activeFicha.status === 'aprovado' || activeFicha.status === 'concluido';
+  const isArchived = Boolean(activeFicha.arquivada);
   const hasPendingParecer = Boolean(activeFicha.parecerOrientador?.trim()) && !activeFicha.parecerAtendido;
 
   const restricoes: string[] = [];
@@ -156,8 +159,76 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         </div>
       )}
 
+      {/* CARD 0: Ficha do Aluno ARQUIVADA - Somente Consulta */}
+      {user.role === 'aluno' && isArchived && (
+        <div className="relative overflow-hidden rounded-2xl border-2 border-indigo-500/80 bg-gradient-to-r from-indigo-950/90 via-slate-900 to-slate-900 p-5 sm:p-6 shadow-[0_0_30px_rgba(99,102,241,0.25)]">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-start space-x-4">
+              <div className="p-3.5 bg-indigo-500/20 text-indigo-300 border-2 border-indigo-400/60 rounded-2xl shrink-0 shadow-lg">
+                <Archive className="w-8 h-8 text-indigo-300" />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-indigo-200 bg-indigo-950 px-2.5 py-0.5 rounded-full border border-indigo-500/60 flex items-center space-x-1">
+                    <Lock className="w-3 h-3" />
+                    <span>Ficha Arquivada · Somente Consulta</span>
+                  </span>
+                  {activeFicha.loteArquivamento && (
+                    <span className="text-xs font-semibold text-slate-300 bg-slate-800/80 px-2.5 py-0.5 rounded-md border border-slate-700">
+                      Turma/Arquivo: {activeFicha.loteArquivamento}
+                    </span>
+                  )}
+                  {activeFicha.nota && (
+                    <span className="text-xs font-bold bg-emerald-400 text-slate-950 px-2.5 py-0.5 rounded-md">
+                      Nota Final: {activeFicha.nota} / 10
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="text-lg sm:text-xl font-black text-white">
+                  Sua Ficha de TCC foi Encerrada e Arquivada para Consulta
+                </h3>
+
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
+                  O seu professor orientador arquivou esta ficha no histórico acadêmico{activeFicha.dataArquivamento ? ` em ${new Date(activeFicha.dataArquivamento).toLocaleDateString('pt-BR')}` : ''}. Os dados permanecem protegidos contra alterações, e você pode visualizar ou baixar o documento oficial em PDF ou Word a qualquer momento.
+                </p>
+
+                {activeFicha.parecerOrientador?.trim() && (
+                  <div className="bg-black/40 p-3 rounded-xl border border-indigo-500/30 text-xs text-indigo-100/90 italic max-w-2xl">
+                    <strong className="text-indigo-300 not-italic block mb-0.5">Parecer Registrado do Orientador:</strong>
+                    "{activeFicha.parecerOrientador}"
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0 pt-2 lg:pt-0">
+              <button
+                type="button"
+                onClick={handleDirectExportPdf}
+                disabled={isExportingPdf}
+                className="inline-flex items-center justify-center space-x-2 px-5 py-3 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-400 hover:to-blue-500 text-white font-black text-xs sm:text-sm shadow-xl transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileType className="w-4 h-4" />}
+                <span>{isExportingPdf ? 'Gerando PDF...' : 'Baixar PDF Oficial'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('preview')}
+                className="inline-flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-colors cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-indigo-400" />
+                <span>Visualizar Folha A4</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* CARD 1: Ficha do Aluno APROVADA - Notificação com Botão de Exportar em PDF */}
-      {user.role === 'aluno' && isAprovada && (
+      {user.role === 'aluno' && !isArchived && isAprovada && (
         <div className="relative overflow-hidden rounded-2xl border-2 border-emerald-500/80 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-emerald-950/90 p-5 sm:p-6 shadow-[0_0_35px_rgba(16,185,129,0.3)] transition-all duration-300 hover:border-emerald-400 hover:shadow-[0_0_45px_rgba(16,185,129,0.45)]">
           {/* Beacon superior de homologação */}
           <div className="absolute top-3 right-3 flex items-center space-x-1.5 bg-emerald-500/20 px-3 py-1 rounded-full border border-emerald-400/40">
@@ -240,7 +311,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       )}
 
       {/* CARD 2: Ficha do Aluno NÃO APROVADA / Com Restrições - Notificação com Botão de Editar Ficha */}
-      {user.role === 'aluno' && !isAprovada && (
+      {user.role === 'aluno' && !isArchived && !isAprovada && (
         <div className="group relative overflow-hidden rounded-2xl border-2 border-amber-500/80 bg-gradient-to-r from-amber-950/95 via-slate-900 to-amber-950/90 p-5 sm:p-6 shadow-[0_0_30px_rgba(245,158,11,0.25)] transition-all duration-300 hover:border-amber-400 hover:shadow-[0_0_40px_rgba(245,158,11,0.4)]">
           {/* Badge superior de pendência */}
           <div className="absolute top-3 right-3 flex items-center space-x-1.5 bg-amber-500/20 px-3 py-1 rounded-full border border-amber-400/40">
@@ -349,7 +420,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div>
             <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wider bg-blue-950/80 px-2.5 py-0.5 rounded-md border border-blue-800/80">
-              {user.role === 'orientador' ? 'Ficha de Aluno em Análise' : 'Ficha em Andamento'}
+              {user.role === 'orientador'
+                ? (isArchived ? 'Ficha Arquivada em Consulta' : 'Ficha de Aluno em Análise')
+                : (isArchived ? 'Ficha Arquivada (Somente Consulta)' : 'Ficha em Andamento')}
             </span>
             <h2 className="text-lg font-bold text-white mt-1.5 leading-snug">
               {activeFicha.tituloTrabalho || 'Título do Trabalho não informado'}
@@ -434,18 +507,22 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
       {/* Main Navigation Actions Cards */}
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${user.role === 'orientador' ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-4`}>
-        {/* Edit Action */}
+        {/* Edit / Consult Action */}
         <button
           onClick={() => onNavigate('editar')}
           className="bg-[#0D1527] p-5 rounded-2xl border border-slate-800 hover:border-blue-500/60 hover:shadow-xl transition-all text-left space-y-3 group cursor-pointer"
         >
           <div className="w-10 h-10 rounded-xl bg-blue-950 text-blue-400 border border-blue-800/60 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors">
-            <FileEdit className="w-5 h-5" />
+            {user.role === 'aluno' && isArchived ? <Lock className="w-5 h-5" /> : <FileEdit className="w-5 h-5" />}
           </div>
           <div>
-            <h3 className="font-bold text-white text-sm">Editar Ficha TCC</h3>
+            <h3 className="font-bold text-white text-sm">
+              {user.role === 'aluno' && isArchived ? 'Consultar Dados da Ficha' : 'Editar Ficha TCC'}
+            </h3>
             <p className="text-xs text-slate-400 mt-1">
-              Preencha dados, situação-problema, hipótese e orientações.
+              {user.role === 'aluno' && isArchived
+                ? 'Visualize todos os campos registrados em modo somente leitura.'
+                : 'Preencha dados, situação-problema, hipótese e orientações.'}
             </p>
           </div>
         </button>

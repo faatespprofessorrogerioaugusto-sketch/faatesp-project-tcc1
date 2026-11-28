@@ -20,6 +20,7 @@ interface HeaderProps {
   onNavigate: (screen: ActiveScreen) => void;
   onLogout: () => void;
   hasUnreadParecer?: boolean;
+  isFichaArchived?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -27,14 +28,15 @@ export const Header: React.FC<HeaderProps> = ({
   activeScreen,
   onNavigate,
   onLogout,
-  hasUnreadParecer = false
+  hasUnreadParecer = false,
+  isFichaArchived = false
 }) => {
   const navItems = [
     { id: 'main' as ActiveScreen, label: 'Início', icon: LayoutDashboard },
     ...(user.role === 'orientador'
       ? [{ id: 'consulta' as ActiveScreen, label: 'Consultar & Corrigir', icon: SearchCheck }]
       : []),
-    { id: 'editar' as ActiveScreen, label: 'Editar Ficha', icon: FileEdit },
+    { id: 'editar' as ActiveScreen, label: isFichaArchived ? 'Consultar Ficha' : 'Editar Ficha', icon: FileEdit },
     { id: 'preview' as ActiveScreen, label: 'Pré-Visualização', icon: Eye },
     { id: 'manual' as ActiveScreen, label: 'Manual Oficial', icon: BookOpen },
     ...(user.role === 'orientador'

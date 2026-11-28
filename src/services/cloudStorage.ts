@@ -4,7 +4,8 @@ import {
   getDocs,
   getDoc,
   setDoc,
-  deleteDoc
+  deleteDoc,
+  writeBatch
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { FichaTCC, User, AccessLog } from '../types';
@@ -91,6 +92,12 @@ export const cloudStorageService = {
           usuarioEmail: raw.usuarioEmail || '',
           parecerOrientador: raw.parecerOrientador || '',
           parecerAtendido: raw.parecerAtendido || false,
+          dataParecer: raw.dataParecer || undefined,
+          dataAtendimentoParecer: raw.dataAtendimentoParecer || undefined,
+          arquivada: Boolean(raw.arquivada),
+          dataArquivamento: raw.dataArquivamento || undefined,
+          loteArquivamento: raw.loteArquivamento || undefined,
+          arquivadaPor: raw.arquivadaPor || undefined,
           assinaturaUrl: (raw.assinaturaUrl && raw.assinaturaUrl.length < 500) ? raw.assinaturaUrl : '',
           logoUrl: (raw.logoUrl && raw.logoUrl.length < 500) ? raw.logoUrl : ''
         };
@@ -187,11 +194,15 @@ export const cloudStorageService = {
       ...(existingMatch || ficha),
       ...ficha,
       id: targetId,
-      // Protect orientador's evaluation:
+      // Protect orientador's evaluation and archive status:
       parecerOrientador: existingMatch?.parecerOrientador || ficha.parecerOrientador,
       nota: existingMatch?.nota || ficha.nota,
       status: existingMatch?.status && existingMatch.status !== 'rascunho' ? existingMatch.status : ficha.status,
       orientacoes: existingMatch?.orientacoes?.length ? existingMatch.orientacoes : ficha.orientacoes,
+      arquivada: existingMatch?.arquivada ? true : Boolean(ficha.arquivada),
+      dataArquivamento: existingMatch?.dataArquivamento || ficha.dataArquivamento,
+      loteArquivamento: existingMatch?.loteArquivamento || ficha.loteArquivamento,
+      arquivadaPor: existingMatch?.arquivadaPor || ficha.arquivadaPor,
       ultimaAtualizacao: new Date().toISOString()
     };
 
@@ -253,18 +264,139 @@ export const cloudStorageService = {
   },
 
   /**
+   * Archive one or multiple fichas in bulk (individual or entire class/semester)
+   */
+  async archiveFichas(ids: string[], loteNome: string, professorName: string): Promise<FichaTCC[]> {
+    if (!ids.length) return inMemoryFichasCache;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const currentList = inMemoryFichasCache.length > 0 ? inMemoryFichasCache : storageService.getFichas();
+
+    const modifiedFichas: FichaTCC[] = [];
+    const nextList = currentList.map((f) => {
+      if (!idSet.has(f.id)) return f;
+      const updated: FichaTCC = {
+        ...f,
+        arquivada: true,
+        dataArquivamento: now,
+        loteArquivamento: loteNome.trim() || f.semestre || 'Arquivo Histórico',
+        arquivadaPor: professorName || 'Professor Orientador',
+        ultimaAtualizacao: now
+      };
+      modifiedFichas.push(updated);
+      return updated;
+    });
+
+    inMemoryFichasCache = sortFichasDeterministically(nextList);
+    storageService.saveFichasBulk(inMemoryFichasCache);
+
+    if (modifiedFichas.length > 0) {
+      // Sync backend API in background
+      try {
+        fetch('/api/fichas/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fichas: cleanForStorage(modifiedFichas) })
+        }).catch(() => {});
+      } catch {}
+
+      // Atomic Firestore batch write (chunked by 400 to respect Firestore 500-op batch limit)
+      try {
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < modifiedFichas.length; i += CHUNK_SIZE) {
+          const chunk = modifiedFichas.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((f) => {
+            const ref = doc(db, FICHAS_COLLECTION, f.id);
+            const sanitized = sanitizeForFirestore(cleanForStorage([f])[0]);
+            batch.set(ref, sanitized, { merge: true });
+          });
+          await Promise.race([
+            batch.commit(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore batch archive timeout')), 6000))
+          ]);
+        }
+      } catch (e) {
+        console.warn('Firestore batch archive note:', e);
+      }
+    }
+
+    return inMemoryFichasCache;
+  },
+
+  /**
+   * Restore one or multiple archived fichas back to the active workspace
+   */
+  async restoreFichas(ids: string[]): Promise<FichaTCC[]> {
+    if (!ids.length) return inMemoryFichasCache;
+    const now = new Date().toISOString();
+    const idSet = new Set(ids);
+    const currentList = inMemoryFichasCache.length > 0 ? inMemoryFichasCache : storageService.getFichas();
+
+    const modifiedFichas: FichaTCC[] = [];
+    const nextList = currentList.map((f) => {
+      if (!idSet.has(f.id)) return f;
+      const updated: FichaTCC = {
+        ...f,
+        arquivada: false,
+        dataArquivamento: undefined,
+        loteArquivamento: undefined,
+        arquivadaPor: undefined,
+        ultimaAtualizacao: now
+      };
+      modifiedFichas.push(updated);
+      return updated;
+    });
+
+    inMemoryFichasCache = sortFichasDeterministically(nextList);
+    storageService.saveFichasBulk(inMemoryFichasCache);
+
+    if (modifiedFichas.length > 0) {
+      try {
+        fetch('/api/fichas/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fichas: cleanForStorage(modifiedFichas) })
+        }).catch(() => {});
+      } catch {}
+
+      try {
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < modifiedFichas.length; i += CHUNK_SIZE) {
+          const chunk = modifiedFichas.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((f) => {
+            const ref = doc(db, FICHAS_COLLECTION, f.id);
+            const sanitized = sanitizeForFirestore(cleanForStorage([f])[0]);
+            batch.set(ref, sanitized, { merge: true });
+          });
+          await Promise.race([
+            batch.commit(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore batch restore timeout')), 6000))
+          ]);
+        }
+      } catch (e) {
+        console.warn('Firestore batch restore note:', e);
+      }
+    }
+
+    return inMemoryFichasCache;
+  },
+
+  /**
    * Retrieve student ficha (from cloud single get or fallback)
    */
   async getStudentFicha(user: User): Promise<FichaTCC> {
     try {
-      // 0. Direct priority for Marineuza Lina de Souza (Pedagogia)
-      if (isMarineuza(user)) {
-        const canonical = storageService.getStudentFicha(user);
-        storageService.setActiveFichaId(canonical.id);
-        return canonical;
-      }
-
       const all = await this.getFichas();
+
+      // 0. Direct priority for Marineuza Lina de Souza (Pedagogia), using latest cloud state first
+      if (isMarineuza(user)) {
+        const cloudMarineuza = all.find((f) => isMarineuza(f));
+        const target = cloudMarineuza || storageService.getStudentFicha(user);
+        storageService.setActiveFichaId(target.id);
+        return target;
+      }
       const userEmailNorm = (user.email || '').trim().toLowerCase();
       const userId = user.id;
 
