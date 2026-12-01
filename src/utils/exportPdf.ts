@@ -109,15 +109,145 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   let currentY = 9;
 
+  /**
+   * Normalizes and sanitizes any text pasted from Word/Google Docs/ABNT/Web
+   * into 100% WinAnsi (ISO-8859-1) safe characters for jsPDF's built-in Helvetica font.
+   * Prevents jsPDF from switching to broken UTF-16 spacing or miscalculating text width.
+   */
+  const sanitizePdfText = (input: string): string => {
+    if (!input) return '';
+    return input
+      .normalize('NFC')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u000B\u000C\u2028\u2029]/g, '\n')
+      .replace(/[\u201C\u201D\u201E\u00AB\u00BB]/g, '"')
+      .replace(/[\u2018\u2019\u201A\u2032]/g, "'")
+      .replace(/[\u2013\u2014\u2015\u2212]/g, '-')
+      .replace(/\u2026/g, '...')
+      .replace(/[\u2022\u25AA\u25AB\u25CF\u25CB\u2023\u2043]/g, '- ')
+      .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+      .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+      .replace(/\t/g, '  ')
+      // Replace any remaining character outside Latin-1 printable range (keeping \n)
+      .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '');
+  };
+
+  /**
+   * Splits a single line that still exceeds maxWidth (e.g., long URLs, DOIs, or unbroken tokens)
+   * strictly within maxWidth, preferring clean break characters like '/', '?', '&', '-', '_', '.'.
+   */
+  const hardBreakOversizedLine = (line: string, maxWidth: number): string[] => {
+    if (!line || pdf.getTextWidth(line) <= maxWidth) {
+      return [line];
+    }
+
+    const result: string[] = [];
+    let remaining = line;
+
+    while (remaining.length > 0) {
+      if (pdf.getTextWidth(remaining) <= maxWidth) {
+        result.push(remaining);
+        break;
+      }
+
+      // Binary search for the maximum number of characters that strictly fit in maxWidth
+      let low = 1;
+      let high = remaining.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (pdf.getTextWidth(remaining.slice(0, mid)) <= maxWidth) {
+          low = mid;
+        } else {
+          high = mid - 1;
+        }
+      }
+
+      let cutIdx = Math.max(1, low);
+
+      // Prefer breaking after a space or natural URL/punctuation delimiter if reasonably close
+      const candidate = remaining.slice(0, cutIdx);
+      const minPreferredIdx = Math.floor(cutIdx * 0.45);
+      let bestBreak = -1;
+      for (let i = candidate.length - 1; i >= minPreferredIdx; i--) {
+        const ch = candidate[i];
+        if (ch === ' ' || ch === '/' || ch === '-' || ch === '?' || ch === '&' || ch === '=' || ch === '_' || ch === '.' || ch === ';' || ch === ',') {
+          bestBreak = ch === ' ' ? i : i + 1;
+          break;
+        }
+      }
+
+      if (bestBreak > 0 && bestBreak <= cutIdx) {
+        cutIdx = bestBreak;
+      }
+
+      const piece = remaining.slice(0, cutIdx).trimEnd();
+      if (piece.length > 0) {
+        result.push(piece);
+      }
+      remaining = remaining.slice(cutIdx).trimStart();
+    }
+
+    return result.length > 0 ? result : [''];
+  };
+
+  /**
+   * Wraps text preserving explicit paragraph breaks and guaranteeing that EVERY line
+   * fits strictly inside maxWidth (including long URLs and DOIs with zero spaces).
+   * Must be called AFTER setting the exact font family, style, and fontSize that will draw the text.
+   */
+  const wrapPreservingParagraphs = (rawText: string, maxWidth: number, emptyFallback: string): string[] => {
+    const cleaned = sanitizePdfText(rawText || '').trim();
+    const safeWidth = Math.max(10, maxWidth - 0.5);
+
+    const wrapSingleBlock = (text: string): string[] => {
+      const initialLines: string[] = pdf.splitTextToSize(text, safeWidth);
+      const strictLines: string[] = [];
+      for (const ln of initialLines) {
+        if (pdf.getTextWidth(ln) <= safeWidth) {
+          strictLines.push(ln);
+        } else {
+          strictLines.push(...hardBreakOversizedLine(ln, safeWidth));
+        }
+      }
+      return strictLines;
+    };
+
+    if (!cleaned) {
+      return wrapSingleBlock(sanitizePdfText(emptyFallback));
+    }
+
+    const paragraphs = cleaned.split('\n');
+    const allLines: string[] = [];
+
+    paragraphs.forEach((para, idx) => {
+      const trimmed = para.trim();
+      if (!trimmed) {
+        if (allLines.length > 0 && allLines[allLines.length - 1] !== '') {
+          allLines.push('');
+        }
+        return;
+      }
+      allLines.push(...wrapSingleBlock(trimmed));
+      if (idx < paragraphs.length - 1) {
+        const nextNonEmpty = paragraphs.slice(idx + 1).some((p) => p.trim().length > 0);
+        if (nextNonEmpty && paragraphs[idx + 1].trim().length > 0) {
+          allLines.push('');
+        }
+      }
+    });
+
+    return allLines.length > 0 ? allLines : wrapSingleBlock(sanitizePdfText(emptyFallback));
+  };
+
   const addNewPage = () => {
     pdf.addPage();
     // Subtle continuation header so multi-page documents stay official and easy to read
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
     pdf.setTextColor(71, 85, 105);
-    pdf.text('FAATESP — FICHA DE ACOMPANHAMENTO DE TCC (CONTINUAÇÃO)', marginX, 13);
+    pdf.text('FAATESP - FICHA DE ACOMPANHAMENTO DE TCC (CONTINUAÇÃO)', marginX, 13);
     pdf.setFont('helvetica', 'normal');
-    const alunoHeader = (ficha.nomeAluno || 'Aluno(a)').slice(0, 48);
+    const alunoHeader = sanitizePdfText(ficha.nomeAluno || 'Aluno(a)').slice(0, 48);
     pdf.text(alunoHeader, pageWidth - marginX, 13, { align: 'right' });
     pdf.setDrawColor(203, 213, 225);
     pdf.setLineWidth(0.3);
@@ -129,35 +259,6 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
     if (currentY + neededHeight > maxContentY) {
       addNewPage();
     }
-  };
-
-  // Helper to wrap text preserving explicit paragraph line breaks
-  const wrapPreservingParagraphs = (rawText: string, maxWidth: number, emptyFallback: string): string[] => {
-    const cleaned = (rawText || '').replace(/\r\n/g, '\n').trim();
-    if (!cleaned) {
-      return pdf.splitTextToSize(emptyFallback, maxWidth);
-    }
-    const paragraphs = cleaned.split('\n');
-    const allLines: string[] = [];
-    paragraphs.forEach((para, idx) => {
-      const trimmed = para.trim();
-      if (!trimmed) {
-        if (allLines.length > 0 && allLines[allLines.length - 1] !== '') {
-          allLines.push('');
-        }
-        return;
-      }
-      const wrapped: string[] = pdf.splitTextToSize(trimmed, maxWidth);
-      allLines.push(...wrapped);
-      if (idx < paragraphs.length - 1) {
-        // Keep a subtle blank line between distinct paragraphs/references
-        const nextNonEmpty = paragraphs.slice(idx + 1).some((p) => p.trim().length > 0);
-        if (nextNonEmpty && paragraphs[idx + 1].trim().length > 0) {
-          allLines.push('');
-        }
-      }
-    });
-    return allLines.length > 0 ? allLines : pdf.splitTextToSize(emptyFallback, maxWidth);
   };
 
   // 1. Header with Official FAATESP Logo Image (Centered)
@@ -184,7 +285,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   currentY += 10;
 
-  // 3. Academic Identification Table (3 Dynamic Rows, ZERO truncation)
+  // 3. Academic Identification Table (3 Dynamic Rows, ZERO truncation, strict width fit)
   const col1Width = contentWidth * 0.72; // ~131.76 mm
   const col2Width = contentWidth * 0.28; // ~51.24 mm
   const col2X = marginX + col1Width;
@@ -195,9 +296,9 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   // Row 1: Nome do Aluno & Semestre / Ano
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
-  const alunoLines: string[] = pdf.splitTextToSize(ficha.nomeAluno || 'Não informado', col1Width - 4);
-  const semLines: string[] = pdf.splitTextToSize(ficha.semestre || '7º Semestre 2026/2', col2Width - 4);
-  const row1H = Math.max(10, Math.max(alunoLines.length, semLines.length) * 3.8 + 6.2);
+  const alunoLines = wrapPreservingParagraphs(ficha.nomeAluno || '', col1Width - 4.5, 'Não informado');
+  const semLines = wrapPreservingParagraphs(ficha.semestre || '', col2Width - 4.5, '7º Semestre 2026/2');
+  const row1H = Math.max(10.5, Math.max(alunoLines.length, semLines.length) * 3.8 + 6.5);
 
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row1H, 'FD');
@@ -206,27 +307,31 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('NOME DO ALUNO(A):', marginX + 2, currentY + 3.5);
+  pdf.text('NOME DO ALUNO(A):', marginX + 2.2, currentY + 3.5);
   pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(alunoLines, marginX + 2, currentY + 7.5);
+  alunoLines.forEach((ln, idx) => {
+    pdf.text(ln, marginX + 2.2, currentY + 7.5 + (idx * 3.8));
+  });
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('SEMESTRE / ANO:', col2X + 2, currentY + 3.5);
+  pdf.text('SEMESTRE / ANO:', col2X + 2.2, currentY + 3.5);
   pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(semLines, col2X + 2, currentY + 7.5);
+  semLines.forEach((ln, idx) => {
+    pdf.text(ln, col2X + 2.2, currentY + 7.5 + (idx * 3.8));
+  });
 
   currentY += row1H;
 
   // Row 2: Curso & Professor Orientador
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
-  const cursoLines: string[] = pdf.splitTextToSize(ficha.curso || 'Não informado', col1Width - 4);
-  const profLines: string[] = pdf.splitTextToSize(ficha.professorOrientador || 'Profa. Marinês Borba', col2Width - 4);
-  const row2H = Math.max(10, Math.max(cursoLines.length, profLines.length) * 3.6 + 6.2);
+  const cursoLines = wrapPreservingParagraphs(ficha.curso || '', col1Width - 4.5, 'Não informado');
+  const profLines = wrapPreservingParagraphs(ficha.professorOrientador || '', col2Width - 4.5, 'Profa. Marinês Borba');
+  const row2H = Math.max(10.5, Math.max(cursoLines.length, profLines.length) * 3.6 + 6.5);
 
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row2H, 'FD');
@@ -235,28 +340,32 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('CURSO:', marginX + 2, currentY + 3.5);
+  pdf.text('CURSO:', marginX + 2.2, currentY + 3.5);
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(cursoLines, marginX + 2, currentY + 7.5);
+  cursoLines.forEach((ln, idx) => {
+    pdf.text(ln, marginX + 2.2, currentY + 7.5 + (idx * 3.6));
+  });
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('PROFESSOR(A) ORIENTADOR(A):', col2X + 2, currentY + 3.5);
+  pdf.text('PROFESSOR(A) ORIENTADOR(A):', col2X + 2.2, currentY + 3.5);
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(profLines, col2X + 2, currentY + 7.5);
+  profLines.forEach((ln, idx) => {
+    pdf.text(ln, col2X + 2.2, currentY + 7.5 + (idx * 3.6));
+  });
 
   currentY += row2H;
 
   // Row 3: Título do Trabalho (FULL, dynamic height) & Nota Final
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
-  const splitTitle: string[] = pdf.splitTextToSize(ficha.tituloTrabalho || 'Título não preenchido', col1Width - 4);
-  const row3H = Math.max(12.5, (splitTitle.length * 3.9) + 6.5);
+  const splitTitle = wrapPreservingParagraphs(ficha.tituloTrabalho || '', col1Width - 4.5, 'Título não preenchido');
+  const row3H = Math.max(12.5, (splitTitle.length * 3.9) + 6.8);
 
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row3H, 'FD');
@@ -265,12 +374,14 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('TÍTULO DO TRABALHO DE CONCLUSÃO DE CURSO (TCC):', marginX + 2, currentY + 3.5);
+  pdf.text('TÍTULO DO TRABALHO DE CONCLUSÃO DE CURSO (TCC):', marginX + 2.2, currentY + 3.5);
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(splitTitle, marginX + 2, currentY + 7.8);
+  splitTitle.forEach((ln, idx) => {
+    pdf.text(ln, marginX + 2.2, currentY + 7.8 + (idx * 3.9));
+  });
 
   const notaCenterY = currentY + (row3H / 2);
   pdf.setFont('helvetica', 'bold');
@@ -279,11 +390,12 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.text('NOTA FINAL:', col2X + (col2Width / 2), notaCenterY - 1.5, { align: 'center' });
   pdf.setFontSize(11);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.nota ? `${ficha.nota} / 10` : '___ / 10', col2X + (col2Width / 2), notaCenterY + 3.8, { align: 'center' });
+  const notaLabel = ficha.nota ? `${sanitizePdfText(String(ficha.nota))} / 10` : '___ / 10';
+  pdf.text(notaLabel, col2X + (col2Width / 2), notaCenterY + 3.8, { align: 'center' });
 
   currentY += row3H + 4;
 
-  // Helper to render any section completely across 1 or multiple pages with ZERO truncation
+  // Helper to render any section completely across 1 or multiple pages with ZERO truncation and ZERO overflow
   const renderFullSection = (
     title: string,
     content: string,
@@ -291,18 +403,29 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
     isItalic = false
   ) => {
     const headerH = 5.6;
-    const padTop = 4.2;
-    const padBottom = 3.2;
-    const lineH = 4.0;
+    const padTop = 4.6;
+    const padBottom = 3.6;
+    const lineH = 4.1;
+    const innerPadX = 3.2;
+    const innerMaxWidth = contentWidth - (innerPadX * 2);
 
     pdf.setFont('helvetica', isItalic ? 'italic' : 'normal');
     pdf.setFontSize(8.5);
-    const allLines = wrapPreservingParagraphs(content, contentWidth - 6, emptyFallback);
+    const allLines = wrapPreservingParagraphs(content, innerMaxWidth, emptyFallback);
 
     let lineIdx = 0;
     let isContinuation = false;
 
     while (lineIdx < allLines.length) {
+      // Skip leading blank spacer lines at the very start of a continuation box
+      while (isContinuation && lineIdx < allLines.length && allLines[lineIdx] === '') {
+        lineIdx++;
+      }
+      if (lineIdx >= allLines.length) {
+        currentY += 3;
+        break;
+      }
+
       // Ensure room for section header + at least 2 lines of text
       ensureSpace(headerH + padTop + padBottom + (lineH * 2));
 
@@ -318,9 +441,19 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
       currentY += headerH;
 
       const availableForBox = maxContentY - currentY;
-      const maxLinesThisPage = Math.max(1, Math.floor((availableForBox - padTop - padBottom) / lineH));
+      const maxLinesThisPage = Math.max(1, Math.floor((availableForBox - padTop - padBottom) / lineH) + 1);
       const chunk = allLines.slice(lineIdx, lineIdx + maxLinesThisPage);
-      const boxHeight = Math.max(11, (chunk.length * lineH) + padTop + padBottom - 1.2);
+
+      // Trim trailing blank line at the bottom of a split page for cleaner framing
+      let renderChunk = chunk;
+      if (lineIdx + chunk.length < allLines.length) {
+        while (renderChunk.length > 1 && renderChunk[renderChunk.length - 1] === '') {
+          renderChunk = renderChunk.slice(0, -1);
+        }
+      }
+
+      const rawBoxHeight = padTop + ((renderChunk.length - 1) * lineH) + padBottom;
+      const boxHeight = Math.min(availableForBox, Math.max(12, rawBoxHeight));
 
       // Draw content box
       pdf.setFillColor(255, 255, 255);
@@ -333,9 +466,9 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
       pdf.setTextColor(15, 23, 42);
 
       let textY = currentY + padTop;
-      chunk.forEach((line) => {
+      renderChunk.forEach((line) => {
         if (line !== '') {
-          pdf.text(line, marginX + 3, textY);
+          pdf.text(line, marginX + innerPadX, textY);
         }
         textY += lineH;
       });
@@ -352,12 +485,12 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
     }
   };
 
-  // 4. Numbered Sections — 100% FULL CONTENT
+  // 4. Numbered Sections — 100% FULL CONTENT, ZERO OVERFLOW
   renderFullSection('1) SITUAÇÃO-PROBLEMA', ficha.situacaoProblema || '', 'Nenhum conteúdo informado.');
   renderFullSection('2) HIPÓTESE', ficha.hipotese || '', 'Nenhum conteúdo informado.');
   renderFullSection('3) REFERÊNCIAS BIBLIOGRÁFICAS', ficha.bibliografia || '', 'Nenhuma referência informada.');
 
-  // 5. Orientations Section — ALL orientations and FULL observation text (no 2-line limit!)
+  // 5. Orientations Section — ALL orientations and FULL observation text
   const orientacoesList = Array.isArray(ficha.orientacoes) ? ficha.orientacoes : [];
   const displayOrientacoes = orientacoesList.length >= 2
     ? orientacoesList
@@ -365,7 +498,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   const oriColWidth = contentWidth / 2; // 91.5 mm
   const oriCol2X = marginX + oriColWidth;
-  const oriLineH = 3.6;
+  const oriLineH = 3.7;
 
   // Ensure header + first pair fit together nicely
   ensureSpace(32);
@@ -390,17 +523,18 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(7.8);
-    const leftObsLines: string[] = wrapPreservingParagraphs(
+    const leftBoxInnerW = (rightOri !== undefined ? oriColWidth : contentWidth) - 6.5;
+    const leftObsLines = wrapPreservingParagraphs(
       leftOri?.observacao || '',
-      oriColWidth - 6,
+      leftBoxInnerW,
       'Sem observações registradas.'
     );
-    const rightObsLines: string[] = rightOri !== undefined
-      ? wrapPreservingParagraphs(rightOri?.observacao || '', oriColWidth - 6, 'Sem observações registradas.')
+    const rightObsLines = rightOri !== undefined
+      ? wrapPreservingParagraphs(rightOri?.observacao || '', oriColWidth - 6.5, 'Sem observações registradas.')
       : [];
 
     const maxObsCount = Math.max(leftObsLines.length, rightObsLines.length, 2);
-    const neededRowH = Math.max(26, (maxObsCount * oriLineH) + 20.5);
+    const neededRowH = Math.max(26, (maxObsCount * oriLineH) + 21.5);
 
     if (currentY + neededRowH > maxContentY) {
       addNewPage();
@@ -433,9 +567,10 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
       pdf.setFontSize(7.2);
       pdf.setTextColor(100, 116, 139);
       const formattedDate = ori?.data
-        ? (ori.data.includes('-') ? ori.data.split('-').reverse().join('/') : ori.data)
-        : '—';
-      pdf.text(`Data: ${formattedDate}  |  Horário: ${ori?.horario || '—'}`, colX + 3, currentY + 8.3);
+        ? sanitizePdfText(ori.data.includes('-') ? ori.data.split('-').reverse().join('/') : ori.data)
+        : '-';
+      const formattedTime = ori?.horario ? sanitizePdfText(ori.horario) : '-';
+      pdf.text(`Data: ${formattedDate}  |  Horário: ${formattedTime}`, colX + 3, currentY + 8.3);
 
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(7.8);
@@ -451,7 +586,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
         }
       });
 
-      // Status Badge anchored cleanly at bottom of the orientation box
+      // Status Badge anchored cleanly at bottom of the orientation box (100% WinAnsi safe)
       const isVal = Boolean(ori?.confirmado);
       const badgeY = currentY + rowHeight - 6.2;
       const badgeW = boxW - 6;
@@ -464,7 +599,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
         pdf.setFont('helvetica', 'bold');
         pdf.setFontSize(6.8);
         pdf.setTextColor(21, 128, 61);
-        pdf.text('✓ VALIDADO PELO ORIENTADOR', colX + (boxW / 2), badgeY + 3.2, { align: 'center' });
+        pdf.text('VALIDADO PELO ORIENTADOR', colX + (boxW / 2), badgeY + 3.2, { align: 'center' });
       } else {
         pdf.setFillColor(254, 252, 232);
         pdf.setDrawColor(254, 240, 138);
@@ -480,13 +615,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
       renderOriBox(marginX, oriColWidth, `${i + 1}ª Orientação Presencial`, leftOri, leftObsLines);
       renderOriBox(oriCol2X, oriColWidth, `${i + 2}ª Orientação Presencial`, rightOri, rightObsLines);
     } else {
-      // Odd number of orientations (e.g., 3rd orientation) spans full width cleanly
-      const fullWidthObs = wrapPreservingParagraphs(
-        leftOri?.observacao || '',
-        contentWidth - 6,
-        'Sem observações registradas.'
-      );
-      renderOriBox(marginX, contentWidth, `${i + 1}ª Orientação Presencial`, leftOri, fullWidthObs);
+      renderOriBox(marginX, contentWidth, `${i + 1}ª Orientação Presencial`, leftOri, leftObsLines);
     }
 
     currentY += rowHeight;
@@ -494,7 +623,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   currentY += 3.5;
 
-  // 6. Parecer do Professor Orientador — 100% FULL TEXT (no 3-line limit!)
+  // 6. Parecer do Professor Orientador — 100% FULL TEXT
   if (ficha.parecerOrientador?.trim()) {
     renderFullSection(
       'PARECER DO PROFESSOR ORIENTADOR',
@@ -524,7 +653,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7.8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.professorOrientador || 'Assinatura do Professor Orientador', 163, sigY + 3.5, { align: 'center' });
+  pdf.text(sanitizePdfText(ficha.professorOrientador || 'Assinatura do Professor Orientador'), 163, sigY + 3.5, { align: 'center' });
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7);
@@ -533,11 +662,13 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   // 8. Official Footer + Page Numbering on EVERY page
   const totalPages = pdf.getNumberOfPages();
-  const formattedFooterDate = new Date().toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric'
-  });
+  const formattedFooterDate = sanitizePdfText(
+    new Date().toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric'
+    })
+  );
 
   for (let p = 1; p <= totalPages; p++) {
     pdf.setPage(p);

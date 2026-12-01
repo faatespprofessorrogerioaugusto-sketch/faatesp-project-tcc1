@@ -237,7 +237,9 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                 lineHeight: '1.45',
                 minHeight: '52px',
                 boxSizing: 'border-box',
-                whiteSpace: 'pre-wrap'
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word'
               }}
             >
               {ficha.situacaoProblema || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Nenhum conteúdo informado.</span>}
@@ -279,7 +281,9 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                 lineHeight: '1.45',
                 minHeight: '42px',
                 boxSizing: 'border-box',
-                whiteSpace: 'pre-wrap'
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word'
               }}
             >
               {ficha.hipotese || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Nenhum conteúdo informado.</span>}
@@ -317,18 +321,31 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                 backgroundColor: '#ffffff',
                 fontSize: '10px',
                 color: '#0f172a',
-                textAlign: 'justify',
+                textAlign: 'left',
                 lineHeight: '1.45',
                 minHeight: '40px',
-                boxSizing: 'border-box'
+                boxSizing: 'border-box',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word'
               }}
             >
               {ficha.bibliografia ? (
-                ficha.bibliografia.split(/\r?\n+/).map((item, idx, arr) => (
-                  <p key={idx} style={{ margin: 0, marginBottom: idx === arr.length - 1 ? 0 : '8px' }}>
-                    {item.trim()}
-                  </p>
-                ))
+                ficha.bibliografia
+                  .split(/\r?\n+/)
+                  .filter((item) => item.trim().length > 0)
+                  .map((item, idx, arr) => (
+                    <p
+                      key={idx}
+                      style={{
+                        margin: 0,
+                        marginBottom: idx === arr.length - 1 ? 0 : '8px',
+                        overflowWrap: 'anywhere',
+                        wordBreak: 'break-word'
+                      }}
+                    >
+                      {item.trim()}
+                    </p>
+                  ))
               ) : (
                 <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Nenhuma referência informada.</span>
               )}
@@ -406,7 +423,7 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                                 </div>
 
                                 {/* Observations */}
-                                <div style={{ fontSize: '10px', color: '#1e293b', lineHeight: '1.4', minHeight: '32px', whiteSpace: 'pre-wrap' }}>
+                                <div style={{ fontSize: '10px', color: '#1e293b', lineHeight: '1.4', minHeight: '32px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                                   {ori.observacao || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Sem observações registradas</span>}
                                 </div>
                               </div>
@@ -473,7 +490,7 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                 </span>
               )}
             </div>
-            <p style={{ margin: 0, fontSize: '10px', color: '#334155', fontStyle: 'italic', lineHeight: '1.3' }}>
+            <p style={{ margin: 0, fontSize: '10px', color: '#334155', fontStyle: 'italic', lineHeight: '1.3', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
               "{ficha.parecerOrientador || 'Trabalho de TCC acompanhado conforme o cronograma acadêmico institucional.'}"
             </p>
           </div>
