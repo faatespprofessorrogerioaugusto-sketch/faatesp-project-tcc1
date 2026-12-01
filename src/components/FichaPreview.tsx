@@ -370,63 +370,74 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
               backgroundColor: '#f8fafc'
             }}
           >
-            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '8px 0' }}>
+            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '8px 8px' }}>
               <tbody>
-                <tr>
-                  {orientacoes.length > 0 ? (
-                    orientacoes.slice(0, 2).map((ori, index) => (
-                      <td
-                        key={ori.id || index}
-                        style={{
-                          width: '50%',
-                          verticalAlign: 'top',
-                          border: '1px solid #cbd5e1',
-                          backgroundColor: '#ffffff',
-                          borderRadius: '4px',
-                          padding: '8px'
-                        }}
-                      >
-                        <div>
-                          {/* Header */}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px', marginBottom: '4px' }}>
-                            <span style={{ fontWeight: 'bold', fontSize: '10px', color: '#0f172a', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <Calendar style={{ width: '12px', height: '12px', color: '#2563eb', flexShrink: 0 }} />
-                              <span>{index + 1}ª Orientação Presencial</span>
-                            </span>
-                            <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#334155' }}>
-                              {ori.data ? new Date(ori.data + 'T00:00:00').toLocaleDateString('pt-BR') : '—'}{' '}
-                              {ori.horario ? `às ${ori.horario}` : ''}
-                            </span>
-                          </div>
+                {orientacoes.length > 0 ? (
+                  Array.from({ length: Math.ceil(orientacoes.length / 2) }, (_, rowIdx) => {
+                    const pair = orientacoes.slice(rowIdx * 2, rowIdx * 2 + 2);
+                    return (
+                      <tr key={rowIdx}>
+                        {pair.map((ori, pairIdx) => {
+                          const globalIndex = rowIdx * 2 + pairIdx;
+                          return (
+                            <td
+                              key={ori.id || globalIndex}
+                              colSpan={pair.length === 1 ? 2 : 1}
+                              style={{
+                                width: pair.length === 1 ? '100%' : '50%',
+                                verticalAlign: 'top',
+                                border: '1px solid #cbd5e1',
+                                backgroundColor: '#ffffff',
+                                borderRadius: '4px',
+                                padding: '8px'
+                              }}
+                            >
+                              <div>
+                                {/* Header */}
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px', marginBottom: '4px' }}>
+                                  <span style={{ fontWeight: 'bold', fontSize: '10px', color: '#0f172a', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                    <Calendar style={{ width: '12px', height: '12px', color: '#2563eb', flexShrink: 0 }} />
+                                    <span>{globalIndex + 1}ª Orientação Presencial</span>
+                                  </span>
+                                  <span style={{ fontSize: '10px', fontWeight: 'bold', color: '#334155' }}>
+                                    {ori.data ? new Date(ori.data + 'T00:00:00').toLocaleDateString('pt-BR') : '—'}{' '}
+                                    {ori.horario ? `às ${ori.horario}` : ''}
+                                  </span>
+                                </div>
 
-                          {/* Observations */}
-                          <div style={{ fontSize: '10px', color: '#1e293b', lineHeight: '1.4', minHeight: '32px' }}>
-                            {ori.observacao || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Sem observações registradas</span>}
-                          </div>
-                        </div>
+                                {/* Observations */}
+                                <div style={{ fontSize: '10px', color: '#1e293b', lineHeight: '1.4', minHeight: '32px', whiteSpace: 'pre-wrap' }}>
+                                  {ori.observacao || <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Sem observações registradas</span>}
+                                </div>
+                              </div>
 
-                        {/* Status */}
-                        <div style={{ marginTop: '6px', paddingTop: '4px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '9px' }}>
-                          {ori.confirmado ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#15803d', fontWeight: 'bold' }}>
-                              <CheckCircle style={{ width: '12px', height: '12px', color: '#16a34a', flexShrink: 0 }} />
-                              <span>Confirmado pelo Orientador</span>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#b45309', fontWeight: 500 }}>
-                              <Clock style={{ width: '12px', height: '12px', color: '#d97706', flexShrink: 0 }} />
-                              <span>Aguardando Validação</span>
-                            </div>
-                          )}
-                          {ori.dataConfirmacao && (
-                            <span style={{ fontSize: '8px', color: '#64748b', fontFamily: 'monospace' }}>
-                              {ori.dataConfirmacao.split(' ')[0]}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    ))
-                  ) : (
+                              {/* Status */}
+                              <div style={{ marginTop: '6px', paddingTop: '4px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '9px' }}>
+                                {ori.confirmado ? (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#15803d', fontWeight: 'bold' }}>
+                                    <CheckCircle style={{ width: '12px', height: '12px', color: '#16a34a', flexShrink: 0 }} />
+                                    <span>Confirmado pelo Orientador</span>
+                                  </div>
+                                ) : (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#b45309', fontWeight: 500 }}>
+                                    <Clock style={{ width: '12px', height: '12px', color: '#d97706', flexShrink: 0 }} />
+                                    <span>Aguardando Validação</span>
+                                  </div>
+                                )}
+                                {ori.dataConfirmacao && (
+                                  <span style={{ fontSize: '8px', color: '#64748b', fontFamily: 'monospace' }}>
+                                    {ori.dataConfirmacao.split(' ')[0]}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
                     <td
                       colSpan={2}
                       style={{
@@ -442,8 +453,8 @@ export const FichaPreview: React.FC<FichaPreviewProps> = ({
                     >
                       Nenhuma orientação registrada no formulário.
                     </td>
-                  )}
-                </tr>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

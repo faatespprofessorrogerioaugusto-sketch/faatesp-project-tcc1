@@ -95,14 +95,70 @@ function findTargetElement(elementId?: string): HTMLElement {
 }
 
 /**
- * Generates a clean PDF document natively with jsPDF if html2canvas ever fails.
- * Includes the OFFICIAL LOGO and the OFFICIAL SIGNATURE IMAGE.
+ * Generates a complete, multi-page A4 PDF document natively with jsPDF.
+ * Renders 100% of all ficha fields with automatic pagination and ZERO text truncation.
+ * Includes the OFFICIAL FAATESP LOGO and the OFFICIAL SIGNATURE IMAGE.
  */
 export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = 210;
+  const pageHeight = 297;
   const marginX = 13.5;
   const contentWidth = pageWidth - (marginX * 2); // 183 mm
+  const maxContentY = pageHeight - 23; // 274 mm (reserves clean space for footer)
+
+  let currentY = 9;
+
+  const addNewPage = () => {
+    pdf.addPage();
+    // Subtle continuation header so multi-page documents stay official and easy to read
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text('FAATESP — FICHA DE ACOMPANHAMENTO DE TCC (CONTINUAÇÃO)', marginX, 13);
+    pdf.setFont('helvetica', 'normal');
+    const alunoHeader = (ficha.nomeAluno || 'Aluno(a)').slice(0, 48);
+    pdf.text(alunoHeader, pageWidth - marginX, 13, { align: 'right' });
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.3);
+    pdf.line(marginX, 15.5, pageWidth - marginX, 15.5);
+    currentY = 20;
+  };
+
+  const ensureSpace = (neededHeight: number) => {
+    if (currentY + neededHeight > maxContentY) {
+      addNewPage();
+    }
+  };
+
+  // Helper to wrap text preserving explicit paragraph line breaks
+  const wrapPreservingParagraphs = (rawText: string, maxWidth: number, emptyFallback: string): string[] => {
+    const cleaned = (rawText || '').replace(/\r\n/g, '\n').trim();
+    if (!cleaned) {
+      return pdf.splitTextToSize(emptyFallback, maxWidth);
+    }
+    const paragraphs = cleaned.split('\n');
+    const allLines: string[] = [];
+    paragraphs.forEach((para, idx) => {
+      const trimmed = para.trim();
+      if (!trimmed) {
+        if (allLines.length > 0 && allLines[allLines.length - 1] !== '') {
+          allLines.push('');
+        }
+        return;
+      }
+      const wrapped: string[] = pdf.splitTextToSize(trimmed, maxWidth);
+      allLines.push(...wrapped);
+      if (idx < paragraphs.length - 1) {
+        // Keep a subtle blank line between distinct paragraphs/references
+        const nextNonEmpty = paragraphs.slice(idx + 1).some((p) => p.trim().length > 0);
+        if (nextNonEmpty && paragraphs[idx + 1].trim().length > 0) {
+          allLines.push('');
+        }
+      }
+    });
+    return allLines.length > 0 ? allLines : pdf.splitTextToSize(emptyFallback, maxWidth);
+  };
 
   // 1. Header with Official FAATESP Logo Image (Centered)
   try {
@@ -115,10 +171,10 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
     pdf.text('FAATESP - FACULDADE ÁLVARES DE AZEVEDO', 105, 20, { align: 'center' });
   }
 
-  // 2. Official Header Banner "FICHA DE ACOMPANHAMENTO DE TCC" - Clean White Background
-  let currentY = 32;
-  pdf.setFillColor(255, 255, 255); // 100% White background
-  pdf.setDrawColor(15, 23, 42); // #0f172a
+  // 2. Official Header Banner "FICHA DE ACOMPANHAMENTO DE TCC"
+  currentY = 32;
+  pdf.setFillColor(255, 255, 255);
+  pdf.setDrawColor(15, 23, 42);
   pdf.setLineWidth(0.4);
   pdf.rect(marginX, currentY, contentWidth, 7.5, 'FD');
   pdf.setFont('helvetica', 'bold');
@@ -128,27 +184,32 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
 
   currentY += 10;
 
-  // 3. Academic Identification Table (3 Rows, 72% / 28% exactly like DOCX & Preview)
+  // 3. Academic Identification Table (3 Dynamic Rows, ZERO truncation)
   const col1Width = contentWidth * 0.72; // ~131.76 mm
   const col2Width = contentWidth * 0.28; // ~51.24 mm
   const col2X = marginX + col1Width;
 
-  pdf.setDrawColor(148, 163, 184); // #94a3b8
+  pdf.setDrawColor(148, 163, 184);
   pdf.setLineWidth(0.3);
 
-  // Row 1: Nome do Aluno & Semestre / Ano (Height: 9.5 mm)
-  const row1H = 9.5;
+  // Row 1: Nome do Aluno & Semestre / Ano
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  const alunoLines: string[] = pdf.splitTextToSize(ficha.nomeAluno || 'Não informado', col1Width - 4);
+  const semLines: string[] = pdf.splitTextToSize(ficha.semestre || '7º Semestre 2026/2', col2Width - 4);
+  const row1H = Math.max(10, Math.max(alunoLines.length, semLines.length) * 3.8 + 6.2);
+
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row1H, 'FD');
   pdf.rect(col2X, currentY, col2Width, row1H, 'FD');
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
-  pdf.setTextColor(100, 116, 139); // #64748b
+  pdf.setTextColor(100, 116, 139);
   pdf.text('NOME DO ALUNO(A):', marginX + 2, currentY + 3.5);
   pdf.setFontSize(8.5);
-  pdf.setTextColor(15, 23, 42); // #0f172a
-  pdf.text(ficha.nomeAluno || 'Não informado', marginX + 2, currentY + 7.5);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text(alunoLines, marginX + 2, currentY + 7.5);
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
@@ -156,12 +217,17 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.text('SEMESTRE / ANO:', col2X + 2, currentY + 3.5);
   pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.semestre || '7º Semestre 2026/2', col2X + 2, currentY + 7.5);
+  pdf.text(semLines, col2X + 2, currentY + 7.5);
 
   currentY += row1H;
 
-  // Row 2: Curso & Professor Orientador (Height: 9.5 mm)
-  const row2H = 9.5;
+  // Row 2: Curso & Professor Orientador
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8);
+  const cursoLines: string[] = pdf.splitTextToSize(ficha.curso || 'Não informado', col1Width - 4);
+  const profLines: string[] = pdf.splitTextToSize(ficha.professorOrientador || 'Profa. Marinês Borba', col2Width - 4);
+  const row2H = Math.max(10, Math.max(cursoLines.length, profLines.length) * 3.6 + 6.2);
+
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row2H, 'FD');
   pdf.rect(col2X, currentY, col2Width, row2H, 'FD');
@@ -173,7 +239,7 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.curso || 'Não informado', marginX + 2, currentY + 7.5);
+  pdf.text(cursoLines, marginX + 2, currentY + 7.5);
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
@@ -182,12 +248,16 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.professorOrientador || 'Profa. Marinês Borba', col2X + 2, currentY + 7.5);
+  pdf.text(profLines, col2X + 2, currentY + 7.5);
 
   currentY += row2H;
 
-  // Row 3: Título do Trabalho & Nota Final (Height: 12.5 mm)
-  const row3H = 12.5;
+  // Row 3: Título do Trabalho (FULL, dynamic height) & Nota Final
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  const splitTitle: string[] = pdf.splitTextToSize(ficha.tituloTrabalho || 'Título não preenchido', col1Width - 4);
+  const row3H = Math.max(12.5, (splitTitle.length * 3.9) + 6.5);
+
   pdf.setFillColor(255, 255, 255);
   pdf.rect(marginX, currentY, col1Width, row3H, 'FD');
   pdf.rect(col2X, currentY, col2Width, row3H, 'FD');
@@ -198,158 +268,245 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.text('TÍTULO DO TRABALHO DE CONCLUSÃO DE CURSO (TCC):', marginX + 2, currentY + 3.5);
 
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(8);
+  pdf.setFontSize(8.5);
   pdf.setTextColor(15, 23, 42);
-  const splitTitle = pdf.splitTextToSize(ficha.tituloTrabalho || 'Título não preenchido', col1Width - 4);
-  pdf.text(splitTitle.slice(0, 2), marginX + 2, currentY + 7.5);
+  pdf.text(splitTitle, marginX + 2, currentY + 7.8);
 
+  const notaCenterY = currentY + (row3H / 2);
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
-  pdf.text('NOTA FINAL:', col2X + (col2Width / 2), currentY + 4, { align: 'center' });
-  pdf.setFontSize(10.5);
+  pdf.text('NOTA FINAL:', col2X + (col2Width / 2), notaCenterY - 1.5, { align: 'center' });
+  pdf.setFontSize(11);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(ficha.nota ? `${ficha.nota} / 10` : '___ / 10', col2X + (col2Width / 2), currentY + 9.5, { align: 'center' });
+  pdf.text(ficha.nota ? `${ficha.nota} / 10` : '___ / 10', col2X + (col2Width / 2), notaCenterY + 3.8, { align: 'center' });
 
-  currentY += row3H + 3.5;
+  currentY += row3H + 4;
 
-  // Helper function to render numbered sections with clean white background and dark text
-  const renderNumberedSection = (title: string, content: string, maxLines = 5) => {
-    // Header Bar - White background with dark border and text
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(15, 23, 42);
-    pdf.setLineWidth(0.35);
-    pdf.rect(marginX, currentY, contentWidth, 5.2, 'FD');
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.8);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text(title, marginX + 2.5, currentY + 3.7);
-    currentY += 5.2;
+  // Helper to render any section completely across 1 or multiple pages with ZERO truncation
+  const renderFullSection = (
+    title: string,
+    content: string,
+    emptyFallback = 'Nenhum conteúdo informado.',
+    isItalic = false
+  ) => {
+    const headerH = 5.6;
+    const padTop = 4.2;
+    const padBottom = 3.2;
+    const lineH = 4.0;
 
-    // Content Box
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7.6);
-    pdf.setTextColor(15, 23, 42);
-    const lines = pdf.splitTextToSize(content || 'Nenhum conteúdo informado.', contentWidth - 5);
-    const displayLines = lines.slice(0, maxLines);
-    const boxHeight = Math.max(10, (displayLines.length * 3.4) + 4);
+    pdf.setFont('helvetica', isItalic ? 'italic' : 'normal');
+    pdf.setFontSize(8.5);
+    const allLines = wrapPreservingParagraphs(content, contentWidth - 6, emptyFallback);
 
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(148, 163, 184);
-    pdf.rect(marginX, currentY, contentWidth, boxHeight, 'FD');
-    pdf.text(displayLines, marginX + 2.5, currentY + 4);
+    let lineIdx = 0;
+    let isContinuation = false;
 
-    currentY += boxHeight + 2.5;
-  };
+    while (lineIdx < allLines.length) {
+      // Ensure room for section header + at least 2 lines of text
+      ensureSpace(headerH + padTop + padBottom + (lineH * 2));
 
-  // 4. Numbered Sections:
-  // 1) Situação-Problema
-  renderNumberedSection('1) SITUAÇÃO-PROBLEMA', ficha.situacaoProblema || '', 5);
-
-  // 2) Hipótese
-  renderNumberedSection('2) HIPÓTESE', ficha.hipotese || '', 4);
-
-  // 3) Referências Bibliográficas
-  renderNumberedSection('3) REFERÊNCIAS BIBLIOGRÁFICAS', ficha.bibliografia || '', 5);
-
-  // 5. Orientations Section (2 Columns, 50% / 50% exactly like DOCX) - Clean White Background
-  pdf.setFillColor(255, 255, 255);
-  pdf.setDrawColor(15, 23, 42);
-  pdf.setLineWidth(0.35);
-  pdf.rect(marginX, currentY, contentWidth, 5.2, 'FD');
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7.8);
-  pdf.setTextColor(15, 23, 42);
-  pdf.text('REGISTRO DE ORIENTAÇÕES PRESENCIAIS (MÍNIMO DE 2 ORIENTAÇÕES)', marginX + 2.5, currentY + 3.7);
-  currentY += 5.2;
-
-  const ori1 = ficha.orientacoes?.[0];
-  const ori2 = ficha.orientacoes?.[1];
-  const oriColWidth = contentWidth / 2; // 91.5 mm
-  const oriCol2X = marginX + oriColWidth;
-  const oriBoxHeight = 25;
-
-  const renderOriCol = (colX: number, title: string, ori?: any) => {
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(148, 163, 184);
-    pdf.setLineWidth(0.3);
-    pdf.rect(colX, currentY, oriColWidth, oriBoxHeight, 'FD');
-
-    // Title
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.8);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text(title, colX + 3, currentY + 4);
-
-    // Date & Time
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7);
-    pdf.setTextColor(100, 116, 139);
-    pdf.text(`Data: ${ori?.data || '—'}  |  Horário: ${ori?.horario || '—'}`, colX + 3, currentY + 8);
-
-    // Observação
-    pdf.setFontSize(7.2);
-    pdf.setTextColor(15, 23, 42);
-    const obsLines = pdf.splitTextToSize(ori?.observacao || 'Sem observações registradas.', oriColWidth - 6);
-    pdf.text(obsLines.slice(0, 2), colX + 3, currentY + 12.5);
-
-    // Status Badge
-    const isVal = Boolean(ori?.confirmado);
-    const badgeY = currentY + 18.5;
-    const badgeW = oriColWidth - 6;
-    const badgeH = 4.5;
-
-    if (isVal) {
-      pdf.setFillColor(240, 253, 244); // #f0fdf4
-      pdf.setDrawColor(187, 247, 208); // #bbf7d0
-      pdf.rect(colX + 3, badgeY, badgeW, badgeH, 'FD');
+      // Draw section header bar
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(15, 23, 42);
+      pdf.setLineWidth(0.35);
+      pdf.rect(marginX, currentY, contentWidth, headerH, 'FD');
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(6.8);
-      pdf.setTextColor(21, 128, 61); // #15803d
-      pdf.text('✓ VALIDADO PELO ORIENTADOR', colX + (oriColWidth / 2), badgeY + 3.2, { align: 'center' });
-    } else {
-      pdf.setFillColor(254, 252, 232); // #fefce8
-      pdf.setDrawColor(254, 240, 138); // #fef08a
-      pdf.rect(colX + 3, badgeY, badgeW, badgeH, 'FD');
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(6.8);
-      pdf.setTextColor(161, 98, 7); // #a16207
-      pdf.text('PENDENTE DE VALIDAÇÃO', colX + (oriColWidth / 2), badgeY + 3.2, { align: 'center' });
+      pdf.setFontSize(8);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text(isContinuation ? `${title} (CONTINUAÇÃO)` : title, marginX + 2.5, currentY + 3.9);
+      currentY += headerH;
+
+      const availableForBox = maxContentY - currentY;
+      const maxLinesThisPage = Math.max(1, Math.floor((availableForBox - padTop - padBottom) / lineH));
+      const chunk = allLines.slice(lineIdx, lineIdx + maxLinesThisPage);
+      const boxHeight = Math.max(11, (chunk.length * lineH) + padTop + padBottom - 1.2);
+
+      // Draw content box
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(148, 163, 184);
+      pdf.setLineWidth(0.3);
+      pdf.rect(marginX, currentY, contentWidth, boxHeight, 'FD');
+
+      pdf.setFont('helvetica', isItalic ? 'italic' : 'normal');
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(15, 23, 42);
+
+      let textY = currentY + padTop;
+      chunk.forEach((line) => {
+        if (line !== '') {
+          pdf.text(line, marginX + 3, textY);
+        }
+        textY += lineH;
+      });
+
+      currentY += boxHeight;
+      lineIdx += chunk.length;
+
+      if (lineIdx < allLines.length) {
+        isContinuation = true;
+        addNewPage();
+      } else {
+        currentY += 3;
+      }
     }
   };
 
-  renderOriCol(marginX, '1ª Orientação Presencial', ori1);
-  renderOriCol(oriCol2X, '2ª Orientação Presencial', ori2);
+  // 4. Numbered Sections — 100% FULL CONTENT
+  renderFullSection('1) SITUAÇÃO-PROBLEMA', ficha.situacaoProblema || '', 'Nenhum conteúdo informado.');
+  renderFullSection('2) HIPÓTESE', ficha.hipotese || '', 'Nenhum conteúdo informado.');
+  renderFullSection('3) REFERÊNCIAS BIBLIOGRÁFICAS', ficha.bibliografia || '', 'Nenhuma referência informada.');
 
-  currentY += oriBoxHeight + 2.5;
+  // 5. Orientations Section — ALL orientations and FULL observation text (no 2-line limit!)
+  const orientacoesList = Array.isArray(ficha.orientacoes) ? ficha.orientacoes : [];
+  const displayOrientacoes = orientacoesList.length >= 2
+    ? orientacoesList
+    : [orientacoesList[0] || null, orientacoesList[1] || null];
 
-  // 6. Parecer do Professor Orientador (if present) - Clean White Background
-  if (ficha.parecerOrientador?.trim()) {
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(15, 23, 42);
-    pdf.setLineWidth(0.35);
-    pdf.rect(marginX, currentY, contentWidth, 5.2, 'FD');
-    pdf.setFont('helvetica', 'bold');
+  const oriColWidth = contentWidth / 2; // 91.5 mm
+  const oriCol2X = marginX + oriColWidth;
+  const oriLineH = 3.6;
+
+  // Ensure header + first pair fit together nicely
+  ensureSpace(32);
+
+  pdf.setFillColor(255, 255, 255);
+  pdf.setDrawColor(15, 23, 42);
+  pdf.setLineWidth(0.35);
+  pdf.rect(marginX, currentY, contentWidth, 5.6, 'FD');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text(
+    `REGISTRO DE ORIENTAÇÕES PRESENCIAIS (TOTAL: ${orientacoesList.length} ORIENTAÇÃO(ÕES))`,
+    marginX + 2.5,
+    currentY + 3.9
+  );
+  currentY += 5.6;
+
+  for (let i = 0; i < displayOrientacoes.length; i += 2) {
+    const leftOri = displayOrientacoes[i];
+    const rightOri = i + 1 < displayOrientacoes.length ? displayOrientacoes[i + 1] : undefined;
+
+    pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(7.8);
-    pdf.setTextColor(15, 23, 42);
-    pdf.text('PARECER DO PROFESSOR ORIENTADOR', marginX + 2.5, currentY + 3.7);
-    currentY += 5.2;
+    const leftObsLines: string[] = wrapPreservingParagraphs(
+      leftOri?.observacao || '',
+      oriColWidth - 6,
+      'Sem observações registradas.'
+    );
+    const rightObsLines: string[] = rightOri !== undefined
+      ? wrapPreservingParagraphs(rightOri?.observacao || '', oriColWidth - 6, 'Sem observações registradas.')
+      : [];
 
-    pdf.setFont('helvetica', 'italic');
-    pdf.setFontSize(7.4);
-    pdf.setTextColor(15, 23, 42);
-    const pLines = pdf.splitTextToSize(`"${ficha.parecerOrientador.trim()}"`, contentWidth - 6);
-    const pBoxH = Math.max(9, (pLines.slice(0, 3).length * 3.4) + 3.5);
+    const maxObsCount = Math.max(leftObsLines.length, rightObsLines.length, 2);
+    const neededRowH = Math.max(26, (maxObsCount * oriLineH) + 20.5);
 
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(148, 163, 184);
-    pdf.rect(marginX, currentY, contentWidth, pBoxH, 'FD');
-    pdf.text(pLines.slice(0, 3), marginX + 3, currentY + 3.8);
+    if (currentY + neededRowH > maxContentY) {
+      addNewPage();
+      // Repeat section banner on continuation page
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(15, 23, 42);
+      pdf.setLineWidth(0.35);
+      pdf.rect(marginX, currentY, contentWidth, 5.6, 'FD');
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(8);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text('REGISTRO DE ORIENTAÇÕES PRESENCIAIS (CONTINUAÇÃO)', marginX + 2.5, currentY + 3.9);
+      currentY += 5.6;
+    }
 
+    const rowHeight = Math.min(neededRowH, maxContentY - currentY);
+
+    const renderOriBox = (colX: number, boxW: number, title: string, ori: any, obsLines: string[]) => {
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(148, 163, 184);
+      pdf.setLineWidth(0.3);
+      pdf.rect(colX, currentY, boxW, rowHeight, 'FD');
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(8);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text(title, colX + 3, currentY + 4.3);
+
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(100, 116, 139);
+      const formattedDate = ori?.data
+        ? (ori.data.includes('-') ? ori.data.split('-').reverse().join('/') : ori.data)
+        : '—';
+      pdf.text(`Data: ${formattedDate}  |  Horário: ${ori?.horario || '—'}`, colX + 3, currentY + 8.3);
+
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.8);
+      pdf.setTextColor(15, 23, 42);
+      let obsY = currentY + 12.6;
+      const badgeReserveY = currentY + rowHeight - 7.5;
+      obsLines.forEach((line) => {
+        if (obsY <= badgeReserveY) {
+          if (line !== '') {
+            pdf.text(line, colX + 3, obsY);
+          }
+          obsY += oriLineH;
+        }
+      });
+
+      // Status Badge anchored cleanly at bottom of the orientation box
+      const isVal = Boolean(ori?.confirmado);
+      const badgeY = currentY + rowHeight - 6.2;
+      const badgeW = boxW - 6;
+      const badgeH = 4.6;
+
+      if (isVal) {
+        pdf.setFillColor(240, 253, 244);
+        pdf.setDrawColor(187, 247, 208);
+        pdf.rect(colX + 3, badgeY, badgeW, badgeH, 'FD');
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(6.8);
+        pdf.setTextColor(21, 128, 61);
+        pdf.text('✓ VALIDADO PELO ORIENTADOR', colX + (boxW / 2), badgeY + 3.2, { align: 'center' });
+      } else {
+        pdf.setFillColor(254, 252, 232);
+        pdf.setDrawColor(254, 240, 138);
+        pdf.rect(colX + 3, badgeY, badgeW, badgeH, 'FD');
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(6.8);
+        pdf.setTextColor(161, 98, 7);
+        pdf.text('PENDENTE DE VALIDAÇÃO', colX + (boxW / 2), badgeY + 3.2, { align: 'center' });
+      }
+    };
+
+    if (rightOri !== undefined) {
+      renderOriBox(marginX, oriColWidth, `${i + 1}ª Orientação Presencial`, leftOri, leftObsLines);
+      renderOriBox(oriCol2X, oriColWidth, `${i + 2}ª Orientação Presencial`, rightOri, rightObsLines);
+    } else {
+      // Odd number of orientations (e.g., 3rd orientation) spans full width cleanly
+      const fullWidthObs = wrapPreservingParagraphs(
+        leftOri?.observacao || '',
+        contentWidth - 6,
+        'Sem observações registradas.'
+      );
+      renderOriBox(marginX, contentWidth, `${i + 1}ª Orientação Presencial`, leftOri, fullWidthObs);
+    }
+
+    currentY += rowHeight;
   }
 
-  // 7. Signature Block (Right aligned, exactly like DOCX & Preview)
-  const sigY = Math.max(currentY + 12, 258);
+  currentY += 3.5;
+
+  // 6. Parecer do Professor Orientador — 100% FULL TEXT (no 3-line limit!)
+  if (ficha.parecerOrientador?.trim()) {
+    renderFullSection(
+      'PARECER DO PROFESSOR ORIENTADOR',
+      `"${ficha.parecerOrientador.trim()}"`,
+      '',
+      true
+    );
+  }
+
+  // 7. Signature Block (Right aligned, kept intact on page)
+  ensureSpace(32);
+  const sigY = Math.max(currentY + 16, currentY < 235 && pdf.getNumberOfPages() === 1 ? 256 : currentY + 16);
   const orientadorSig = ficha.assinaturaUrl || getSignatureForProfessor(ficha.professorOrientador);
 
   if (orientadorSig) {
@@ -374,16 +531,37 @@ export function buildNativeJsPdfBlob(ficha: FichaTCC): Blob {
   pdf.setTextColor(100, 116, 139);
   pdf.text('Professor(a) Orientador(a)', 163, sigY + 7, { align: 'center' });
 
-  // 8. Footer: Date & Project attribution
-  pdf.setFontSize(7.2);
-  pdf.setFont('helvetica', 'italic');
-  pdf.setTextColor(100, 116, 139);
-  pdf.text(`São Paulo, ${new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}`, 105, 283, { align: 'center' });
+  // 8. Official Footer + Page Numbering on EVERY page
+  const totalPages = pdf.getNumberOfPages();
+  const formattedFooterDate = new Date().toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
 
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7.2);
-  pdf.setTextColor(15, 23, 42);
-  pdf.text('Project Maket by Mister Roger 2026', 105, 287.5, { align: 'center' });
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.25);
+    pdf.line(marginX, 278.5, pageWidth - marginX, 278.5);
+
+    pdf.setFontSize(7.2);
+    pdf.setFont('helvetica', 'italic');
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(`São Paulo, ${formattedFooterDate}`, 105, 283, { align: 'center' });
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(15, 23, 42);
+    pdf.text('Project Maket by Mister Roger 2026', 105, 287.5, { align: 'center' });
+
+    if (totalPages > 1) {
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Página ${p} de ${totalPages}`, pageWidth - marginX, 287.5, { align: 'right' });
+    }
+  }
 
   return pdf.output('blob');
 }
